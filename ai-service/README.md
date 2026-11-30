@@ -59,6 +59,7 @@ PostgreSQL (`:5432`) must be running. For a minimal standalone process, set `AI_
 | POST | `/sprint-pace` | Pace signals computed in code, plus a grounded explanation |
 | POST/GET | `/sprint-recovery/**` | Sprint Recovery: start, clarify, decide, retry, re-evaluate, stop, history, time travel |
 | POST | `/summarize-comments`, `/description-review`, `/link-similar-work-items` | Issue-level actions |
+| POST | `/attachments/ai-status` | `{spaceId, issueKey}` → each attachment's indexing state (queued files are absent). Read from vectorization-service's `/ingestion/status`; no LLM call |
 | POST | `/mcp` | MCP server (Streamable HTTP); public path `/api/ai/mcp` |
 
 Request and response models are in the generated OpenAPI document (`/docs`).

@@ -325,6 +325,7 @@ flowchart TB
 | `/summarize-comments` | Thread → outcome, open questions, action items, each tied to comment ids |
 | `/description-review` | Points out what an issue description is missing |
 | `/link-similar-work-items` | Finds precedent issues and suggests links |
+| `/attachments/ai-status` | Whether Ask AI can read each attachment yet (queued, processing stage, ready, failed), for the issue view |
 
 **MCP server** (`/api/ai/mcp`) gives external agents such as Claude Code four read-only tools:
 `ask_project` (the `/ask` handler), `get_ticket_context`, `find_similar_work` and `check_sprint_risk`.

@@ -19,6 +19,7 @@ from app.agent.retrieval_tool import RetrievalClient
 from app.api.routes import router
 from app.api.sprint_recovery_routes import router as sprint_recovery_router
 from app.api.investigation_routes import router as investigation_router
+from app.api.attachment_status_routes import IngestionStatusClient, router as attachment_status_router
 from app.auth.request_auth import JwtVerifier, RequestAuthMiddleware
 from app.auth.space_membership import build_space_membership_checker
 from app.auth import user_quota
@@ -137,6 +138,7 @@ async def lifespan(app: FastAPI):
     )
     instructor_client, instructor_model = build_instructor_client(settings)
     space_membership = build_space_membership_checker(settings)
+    ingestion_status = IngestionStatusClient(settings.vectorization_service_url)
     # Compiled once, shared across concurrent requests — safe because per-request data flows through
     # ainvoke's state argument, not instance attributes (see app/planning/graph.py's docstring).
     planning_graph = (
@@ -251,6 +253,7 @@ async def lifespan(app: FastAPI):
     app.state.model_provider = model_provider
     app.state.model_deployment = model_deployment
     app.state.space_membership = space_membership
+    app.state.ingestion_status = ingestion_status
     app.state.user_quota = quota
     app.state.planning_graph = planning_graph
     app.state.rollout_graph = rollout_graph
@@ -270,6 +273,7 @@ async def lifespan(app: FastAPI):
         await embed_client.aclose()
         await instructor_client.client.close()
         await space_membership.aclose()
+        await ingestion_status.aclose()
         if jira_commit_client is not None:
             await jira_commit_client.aclose()
         if jira_actions_client is not None:
@@ -317,6 +321,7 @@ app.add_middleware(
 app.include_router(router)
 app.include_router(sprint_recovery_router)
 app.include_router(investigation_router)
+app.include_router(attachment_status_router)
 
 
 @app.exception_handler(ModelUnavailableError)
