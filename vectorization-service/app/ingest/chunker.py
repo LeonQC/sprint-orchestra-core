@@ -57,8 +57,14 @@ _HEADING_CLOSE_FILL = 0.6
 _BLOCK_JOIN_TOKENS = 2
 
 
+def _encode(text: str) -> List[int]:
+    # disallowed_special=(): text that spells a special token ("<|endoftext|>", e.g. in a paper about
+    # LLMs) is ordinary text here. tiktoken's default raises on it, which failed the whole document.
+    return _ENCODING.encode(text, disallowed_special=())
+
+
 def count_tokens(text: str) -> int:
-    return len(_ENCODING.encode(text))
+    return len(_encode(text))
 
 
 def chunk_text(
@@ -86,7 +92,7 @@ def chunk_text(
 
 
 def _token_windows(text: str, chunk_size: int, overlap: int) -> List[str]:
-    tokens = _ENCODING.encode(text)
+    tokens = _encode(text)
     step = chunk_size - overlap
     chunks: List[str] = []
     for start in range(0, len(tokens), step):
