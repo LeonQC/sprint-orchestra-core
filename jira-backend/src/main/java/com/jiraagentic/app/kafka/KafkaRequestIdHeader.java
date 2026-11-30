@@ -1,14 +1,13 @@
 package com.jiraagentic.app.kafka;
 
-import com.jiraagentic.app.logging.RequestIdFilter;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.slf4j.MDC;
 
 import java.nio.charset.StandardCharsets;
 
 /**
- * Copies the current request id into a Kafka header, so vectorization-service logs the same id
- * when it handles the event.
+ * Puts the id of the request that made a change into its Kafka message, so vectorization-service
+ * logs the same id when it handles the event. The id is saved with the outbox row (IngestionOutbox),
+ * because by the time the relay sends it, that request is long over.
  */
 final class KafkaRequestIdHeader {
 
@@ -17,8 +16,7 @@ final class KafkaRequestIdHeader {
     private KafkaRequestIdHeader() {
     }
 
-    static void addTo(ProducerRecord<String, Object> record) {
-        String requestId = MDC.get(RequestIdFilter.MDC_KEY);
+    static void addTo(ProducerRecord<String, Object> record, String requestId) {
         if (requestId != null) {
             record.headers().add(NAME, requestId.getBytes(StandardCharsets.UTF_8));
         }
