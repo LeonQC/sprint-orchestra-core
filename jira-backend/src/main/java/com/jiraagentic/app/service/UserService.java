@@ -3,28 +3,52 @@ package com.jiraagentic.app.service;
 import com.jiraagentic.app.dto.CreateUserRequest;
 import com.jiraagentic.app.entity.User;
 import com.jiraagentic.app.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class UserService {
 
-    // Demo accounts' shared password. Stored only as a bcrypt hash.
+    // Local demo accounts' shared password, stored only as a bcrypt hash. A public deployment sets
+    // app.auth.demo-password instead, and then login never accepts this one.
     private static final String DEMO_PASSWORD = "123";
+
+    static final int DEMO_PASSWORD_MIN_LENGTH = 12;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final String demoPassword;
+
+    public UserService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       @Value("${app.auth.demo-password:}") String demoPassword,
+                       @Value("${app.auth.demo-accounts-enabled:true}") boolean demoAccountsEnabled) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.demoPassword = demoPassword == null ? "" : demoPassword;
+        // Buttons off means a public deployment. Without a demo password every account would still
+        // accept "123", which is in the repo, so refuse to start instead.
+        if (!demoAccountsEnabled && this.demoPassword.isBlank()) {
+            throw new IllegalStateException(
+                    "app.auth.demo-accounts-enabled=false needs app.auth.demo-password (APP_AUTH_DEMO_PASSWORD)");
+        }
+        if (!this.demoPassword.isBlank() && this.demoPassword.length() < DEMO_PASSWORD_MIN_LENGTH) {
+            throw new IllegalStateException(
+                    "app.auth.demo-password must be at least " + DEMO_PASSWORD_MIN_LENGTH + " characters");
+        }
+    }
 
     public List<User> findAll() {
         return userRepository.findAll();
@@ -59,7 +83,7 @@ public class UserService {
         if (user.getPassword() == null) {
             throw new RuntimeException("This account uses GitHub sign-in");
         }
-        if (!passwordEncoder.matches(password, user.getPassword())) {
+        if (!passwordMatches(password, user.getPassword())) {
             throw new RuntimeException("Invalid username or password");
         }
         return user;
@@ -97,6 +121,20 @@ public class UserService {
         created.setGithubId(githubId);
         created.setAvatarColor("linear-gradient(135deg, #24292f, #57606a)");
         return userRepository.save(created);
+    }
+
+    /**
+     * With a demo password set, every password account uses it and the stored hash is ignored, so
+     * accounts that a seed script or a migration writes with "123" later still can't log in.
+     */
+    private boolean passwordMatches(String typed, String storedHash) {
+        if (demoPassword.isBlank()) {
+            return passwordEncoder.matches(typed, storedHash);
+        }
+        // Constant-time compare, so response time doesn't leak how many leading characters match.
+        return MessageDigest.isEqual(
+                demoPassword.getBytes(StandardCharsets.UTF_8),
+                typed.getBytes(StandardCharsets.UTF_8));
     }
 
     private static boolean isSeedDemoEmail(String email) {

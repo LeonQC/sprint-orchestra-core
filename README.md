@@ -255,7 +255,9 @@ agent/workflow loops, and idempotent durable writes.
 Before handling real users or exposing this publicly, at minimum:
 
 - Decide whether the public demo accounts (password `123`, one-click buttons on the login page)
-  should exist on a public deployment; `app.auth.demo-accounts-enabled=false` hides the buttons.
+  should exist on a public deployment. `app.auth.demo-accounts-enabled=false` hides the buttons and
+  then requires `app.auth.demo-password` (12+ characters, e.g. from the secret store): every
+  password account logs in with it, and `123` is refused even where the stored hash is still `123`.
   Passwords are bcrypt hashes (V35); `/api/users` needs a sign-in, and creating or deleting accounts
   needs the internal service token.
 - Enforce membership/role authorization consistently on every core resource mutation and remove APIs
