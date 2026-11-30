@@ -12,6 +12,16 @@ from datetime import datetime, timezone
 
 from opentelemetry import trace
 
+from app.observability import get_request_id
+
+
+class RequestIdFilter(logging.Filter):
+    """Puts the current request id on every log record ("-" outside a request)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = get_request_id()
+        return True
+
 
 class JsonFormatter(logging.Formatter):
     """Minimal JSON log formatter with structured extras.
@@ -51,8 +61,9 @@ def configure_logging(level: str = "INFO", json_output: bool = True) -> None:
         handler.setFormatter(JsonFormatter())
     else:
         handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-5s %(name)s | %(message)s")
+            logging.Formatter("%(asctime)s %(levelname)-5s [%(request_id)s] %(name)s | %(message)s")
         )
+    handler.addFilter(RequestIdFilter())
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)

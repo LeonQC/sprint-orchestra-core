@@ -4,6 +4,7 @@ import com.jiraagentic.app.event.AttachmentDeletedEvent;
 import com.jiraagentic.app.event.AttachmentUploadedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -36,7 +37,9 @@ public class AttachmentIngestionKafkaPublisher {
 
     private void publish(String partitionKey, Object message, long attachmentId) {
         try {
-            kafkaTemplate.send(topic, partitionKey, message)
+            ProducerRecord<String, Object> record = new ProducerRecord<>(topic, partitionKey, message);
+            KafkaRequestIdHeader.addTo(record);
+            kafkaTemplate.send(record)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
                             log.warn("Kafka publish failed for attachment {}: {}", attachmentId, ex.getMessage());

@@ -54,6 +54,11 @@ spring:
         # the client times out. Fail fast and just log the warning instead.
         max.block.ms: ${SPRING_KAFKA_PRODUCER_MAX_BLOCK_MS:2000}
 
+logging:
+  pattern:
+    # Adds the request id (RequestIdFilter) after the level, e.g. "INFO [3f9a1c2b7d4e]"; "-" outside a request.
+    level: "%5p [%X{request_id:--}]"
+
 springdoc:
   api-docs:
     path: /v3/api-docs

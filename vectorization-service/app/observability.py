@@ -52,6 +52,15 @@ def get_request_id() -> str:
     return _request_id.get()
 
 
+def set_request_id(request_id: str):
+    """For work that doesn't arrive over HTTP (a Kafka message). Returns a token for reset_request_id."""
+    return _request_id.set(request_id)
+
+
+def reset_request_id(token) -> None:
+    _request_id.reset(token)
+
+
 class ObservabilityMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
