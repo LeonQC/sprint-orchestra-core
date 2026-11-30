@@ -19,7 +19,7 @@ import logging
 import time
 from typing import Optional, Protocol
 
-from app.observability import get_request_id
+from app.observability import INGEST_DOCUMENTS_FAILED_TOTAL, get_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,9 @@ class DocumentTracker:
         await self._finish(State.SKIPPED, error_message=reason)
 
     async def failed(self, exc: BaseException) -> None:
+        INGEST_DOCUMENTS_FAILED_TOTAL.labels(
+            self._identity.get("source_type", "unknown"), self._stage or "none",
+        ).inc()
         await self._finish(
             State.FAILED, error_type=type(exc).__name__, error_message=str(exc)[:2000]
         )

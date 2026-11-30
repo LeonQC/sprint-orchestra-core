@@ -193,6 +193,31 @@ open http://localhost:9090/rules
 open http://localhost:9090/alerts        # inactive / pending / firing
 ```
 
+### Ingestion: content that never reaches Ask AI
+
+When an issue, comment or attachment fails to index, nothing errors: Ask AI just doesn't know about
+it. These alerts make that visible.
+
+| Alert | Fires when | What to do |
+|---|---|---|
+| `IngestionDocumentsFailing` | `ingest_documents_failed_total` rose in the last 15 min (e.g. a corrupt PDF) | See which ones and why on vectorization-service's `/ingestion/` page |
+| `IngestionDocumentsStuck` | `ingest_documents_stuck` > 0 for 10 min: a worker died mid-document | `POST /ingestion/status {"stale_after_seconds":600}`, then re-upload or re-save |
+| `IngestionConsumerDown` (critical) | `ingest_consumer_running` = 0 for 5 min: the Kafka consumer crashed while HTTP kept serving | Restart vectorization-service (on AWS the liveness probe `/healthz/live` does it) |
+| `IngestionEventsLost` | jira-backend's reconciler re-sent items whose Kafka event never arrived (`ingestion_reconcile_resent_total`) | Already repaired; look for Kafka publish failures in the jira-backend log |
+| `IngestionReconcileNotRunning` | the reconciler hasn't finished in 26 hours | Check the jira-backend log for `Ingestion reconcile failed` |
+
+The reconciler (`IngestionReconciler` in jira-backend) runs 10 minutes after startup and then daily. It
+asks vectorization-service (`POST /ingestion/unindexed`) which issues, comments and attachments have
+neither a status row nor chunks, and publishes their event again. Run it by hand, or see what it would
+do first:
+
+```bash
+curl -X POST "localhost:8081/internal/ingestion/reconcile?dryRun=true" -H "X-Internal-Token: $INTERNAL_SERVICE_TOKEN"
+```
+
+It catches items that never arrived, not lost edits: an issue publishes only when its title,
+description or parent change, so `updated_at` can't tell a lost edit from a status change.
+
 ### Getting alerts to Slack (Alertmanager)
 
 Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) sends

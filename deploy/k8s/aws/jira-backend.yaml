@@ -45,6 +45,8 @@ spec:
               valueFrom: { configMapKeyRef: { name: aws-endpoints, key: REDIS_HOST } }
             - { name: SPRING_DATA_REDIS_SSL_ENABLED, value: "true" }
             - { name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            # IngestionReconciler asks it which items never reached the AI index.
+            - { name: VECTORIZATION_SERVICE_URL, value: "http://vectorization-service:8100" }
             - name: APP_OPENSEARCH_URI
               valueFrom: { configMapKeyRef: { name: aws-endpoints, key: OPENSEARCH_URL } }
             # Empty endpoint and keys = real S3 with the IRSA role.

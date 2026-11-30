@@ -56,7 +56,8 @@ re-embeds nothing.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/healthz` | Liveness, database ping, consumer status, OpenSearch `index_drift` |
+| GET | `/healthz` | Readiness: database ping, consumer status, OpenSearch `index_drift` |
+| GET | `/healthz/live` | Liveness: 503 once the Kafka consumer loop has died, so Kubernetes restarts the pod |
 | GET | `/stats` | Processed / skipped / failed counters, vector count, `vlm_retry_pending` |
 | GET | `/metrics` | Prometheus metrics |
 | POST | `/search` | `{query, space_ids, limit, mode}` → ranked chunks with citation metadata |
@@ -69,6 +70,7 @@ re-embeds nothing.
 | POST | `/sprints/query` | Exact, space-scoped sprint state and counts |
 | GET | `/index/watermark` | Opaque freshness token per space (see below) |
 | GET | `/ingestion/health` | Per-state document counts and how many need attention |
+| POST | `/ingestion/unindexed` | `{source_type, source_ids}` → the ids with no status row and no chunks (lost Kafka events). Called by jira-backend's `IngestionReconciler` |
 | POST | `/ingestion/status` | Per-document status: state, stage, error, timings, attempts |
 
 All endpoints are internal; keep them on the private network.

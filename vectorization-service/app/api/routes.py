@@ -13,6 +13,7 @@ from datetime import date, datetime
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from openinference.semconv.trace import OpenInferenceSpanKindValues, SpanAttributes
 from pydantic import BaseModel, Field, field_validator
 
@@ -68,6 +69,17 @@ async def healthz(request: Request) -> dict:
         "indexed_count": es_count,
         "index_drift": (pg_count - es_count) if (pg_count is not None and es_count is not None) else None,
     }
+
+
+@router.get("/healthz/live")
+async def healthz_live(request: Request) -> JSONResponse:
+    """Liveness probe: 503 once the Kafka consumer loop has died, so Kubernetes restarts the pod.
+
+    Kept apart from /healthz (readiness): a dead consumer stops ingestion but search still works,
+    so it shouldn't take the pod out of service; a restart is what brings the consumer back.
+    """
+    running = request.app.state.consumer.stats.running
+    return JSONResponse({"consumer_running": running}, status_code=200 if running else 503)
 
 
 @router.get("/stats")
@@ -756,6 +768,24 @@ async def ingestion_status(
         counts_by_state=result.counts_by_state,
         rows=[IngestionStatusRowOut(**asdict(r)) for r in result.rows],
     )
+
+
+class UnindexedRequest(BaseModel):
+    source_type: Literal["issue", "comment", "attachment"]
+    source_ids: List[int] = Field(max_length=1000)
+
+
+class UnindexedResponse(BaseModel):
+    missing_ids: List[int]
+
+
+@router.post("/ingestion/unindexed", response_model=UnindexedResponse)
+async def ingestion_unindexed(req: UnindexedRequest, request: Request) -> UnindexedResponse:
+    """Which of these sources never reached ingestion at all (lost Kafka event). jira-backend's
+    reconciler calls this with batches of its ids and re-sends the missing ones.
+    """
+    missing = await request.app.state.store.find_unindexed(req.source_type, req.source_ids)
+    return UnindexedResponse(missing_ids=missing)
 
 
 class IndexWatermarkResponse(BaseModel):

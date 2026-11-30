@@ -100,23 +100,35 @@ public class IssueAttachmentService {
                 issueHistoryService.recordEvent(issue, actorUserId, "attachment_uploaded", "attached a file");
                 issueHistoryService.recordFieldChange(issue, actorUserId, "Attachment", "None", originalFilename);
             }
-            applicationEventPublisher.publishEvent(new AttachmentUploadedEvent(
-                    saved.getId(),
-                    issue.getId(),
-                    issue.getIssueKey(),
-                    issue.getSpace().getId(),
-                    attachmentStorage,
-                    useS3Storage() ? attachmentBucket : "",
-                    storageFilename,
-                    originalFilename,
-                    file.getContentType() != null ? file.getContentType() : "",
-                    file.getSize(),
-                    listInAttachmentPanel,
-                    Instant.now()));
+            applicationEventPublisher.publishEvent(uploadedEvent(saved));
             return IssueAttachmentDto.from(saved);
         } catch (IOException e) {
             throw new RuntimeException("Failed to store attachment", e);
         }
+    }
+
+    /** Sends this attachment's ingestion event again; see {@link IssueService#resendContentEvent}. */
+    @Transactional
+    public void resendUploadedEvent(Long attachmentId) {
+        issueAttachmentRepository.findById(attachmentId)
+                .ifPresent(attachment -> applicationEventPublisher.publishEvent(uploadedEvent(attachment)));
+    }
+
+    private AttachmentUploadedEvent uploadedEvent(IssueAttachment attachment) {
+        Issue issue = attachment.getIssue();
+        return new AttachmentUploadedEvent(
+                attachment.getId(),
+                issue.getId(),
+                issue.getIssueKey(),
+                issue.getSpace().getId(),
+                attachmentStorage,
+                useS3Storage() ? attachmentBucket : "",
+                attachment.getStorageFilename(),
+                attachment.getOriginalFilename(),
+                attachment.getContentType() != null ? attachment.getContentType() : "",
+                attachment.getSizeBytes(),
+                attachment.isListInAttachmentPanel(),
+                Instant.now());
     }
 
     public ResponseEntity<Resource> download(Long issueId, Long attachmentId) {

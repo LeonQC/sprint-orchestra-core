@@ -11,7 +11,7 @@ import uuid
 from contextvars import ContextVar
 
 from fastapi import Request, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from starlette.middleware.base import BaseHTTPMiddleware
 
 _request_id: ContextVar[str] = ContextVar("request_id", default="-")
@@ -41,6 +41,24 @@ INGEST_UNCHANGED_TOTAL = Counter(
     "ingest_unchanged_sources_total",
     "Re-ingested sources whose chunks matched what was stored, so embedding was skipped",
     ["chunk_type"],
+)
+# For alerts: ingestion problems nobody would otherwise see until Ask AI misses something.
+# A transient failure (embedding API down) is retried every few seconds and counts each time.
+INGEST_DOCUMENTS_FAILED_TOTAL = Counter(
+    "ingest_documents_failed_total", "Documents whose ingestion attempt ended in failed",
+    ["source_type", "stage"],
+)
+# Create every label pair at 0 up front: Prometheus's increase() can't see a series whose first sample
+# is already 1, so without this the first failure of each kind would never alert. Stages as in
+# app/ingest/status.py's Stage, plus "none" for a failure before any stage began.
+for _source_type in ("issue", "comment", "attachment", "sprint"):
+    for _stage in ("none", "fetch", "parse", "chunk", "embed", "store"):
+        INGEST_DOCUMENTS_FAILED_TOTAL.labels(_source_type, _stage)
+INGEST_DOCUMENTS_STUCK = Gauge(
+    "ingest_documents_stuck", "Documents in_progress with no progress for over 10 minutes",
+)
+INGEST_CONSUMER_RUNNING = Gauge(
+    "ingest_consumer_running", "1 while the Kafka ingestion consumer loop is running, else 0",
 )
 SEARCH_DEGRADED_TOTAL = Counter(
     "search_degraded_total", "Searches served BM25-only because the query embedding failed",

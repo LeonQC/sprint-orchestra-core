@@ -268,6 +268,16 @@ public class IssueService {
         return toDto(issueRepository.findById(saved.getId()).orElse(saved));
     }
 
+    /**
+     * Sends this issue's ingestion event again, for {@code IngestionReconciler} when the first one
+     * never reached the AI index. Published inside this transaction, so it goes out after commit
+     * exactly like a normal edit.
+     */
+    @Transactional
+    public void resendContentEvent(Long issueId) {
+        issueRepository.findById(issueId).ifPresent(this::publishIssueContentChanged);
+    }
+
     private void publishIssueContentChanged(Issue issue) {
         applicationEventPublisher.publishEvent(new IssueContentChangedEvent(
                 issue.getId(), issue.getIssueKey(), issue.getSpace().getId(),

@@ -6,11 +6,16 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 
 public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     List<Comment> findByIssueIdOrderByCreatedAtAsc(Long issueId);
+
+    // For IngestionReconciler: ids only, oldest first, so a large table never loads its rows.
+    @Query("SELECT x.id FROM Comment x WHERE x.createdAt < :before ORDER BY x.id")
+    List<Long> findIdsCreatedBefore(@Param("before") Instant before);
 
     List<Comment> findByParentIdOrderByCreatedAtAsc(Long parentId);
 

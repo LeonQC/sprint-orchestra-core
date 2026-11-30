@@ -22,6 +22,7 @@ from app.ingest.vlm_cache import CachedVlmImageDescriber
 from app.ingest.vlm_describer import build_vlm_describer, vlm_cache_namespace
 from app.ingest.vlm_retry import VlmRetryWorker
 from app.kafka.consumer import IngestionConsumer
+from app.ingest.health_monitor import IngestionHealthMonitor
 from app.logging_config import configure_logging
 from app.observability import ObservabilityMiddleware, metrics_response
 from app.search.factory import build_chunk_search_index
@@ -65,6 +66,7 @@ async def lifespan(app: FastAPI):
         vlm_retry_queue=store if vlm_retry_active else None,
     )
     consumer = IngestionConsumer(settings, pipeline)
+    health_monitor = IngestionHealthMonitor(store, consumer)
     vlm_retry_worker = VlmRetryWorker(settings, pipeline, store) if vlm_retry_active else None
     reranker = build_reranker(settings)
 
@@ -81,6 +83,7 @@ async def lifespan(app: FastAPI):
     app.state.vlm_retry_worker = vlm_retry_worker
 
     await consumer.start()
+    health_monitor.start()
     if vlm_retry_worker:
         vlm_retry_worker.start()
     try:
@@ -88,6 +91,7 @@ async def lifespan(app: FastAPI):
     finally:
         if vlm_retry_worker:
             await vlm_retry_worker.stop()
+        await health_monitor.stop()
         await consumer.stop()
         await search_index.aclose()
         await embedder.aclose()

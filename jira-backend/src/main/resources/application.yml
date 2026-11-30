@@ -130,6 +130,16 @@ app:
       enabled: ${APP_KAFKA_CONTENT_INGESTION_ENABLED:true}
       topic: ${APP_KAFKA_CONTENT_INGESTION_TOPIC:jira.content.ingestion}
 
+  # Re-sends issues/comments/attachments whose Kafka event never reached vectorization-service
+  # (see IngestionReconciler). Runs first-run-delay after startup, then every interval.
+  ingestion:
+    reconcile:
+      enabled: ${APP_INGESTION_RECONCILE_ENABLED:true}
+      vectorization-url: ${VECTORIZATION_SERVICE_URL:http://localhost:8100}
+      first-run-delay: ${APP_INGESTION_RECONCILE_FIRST_RUN_DELAY:PT10M}
+      interval: ${APP_INGESTION_RECONCILE_INTERVAL:PT24H}
+      max-resend-per-run: ${APP_INGESTION_RECONCILE_MAX_RESEND:500}
+
   # GitHub OAuth. Set GITHUB_OAUTH_ENABLED=true and OAuth app credentials from GitHub Developer settings.
   oauth2:
     github:

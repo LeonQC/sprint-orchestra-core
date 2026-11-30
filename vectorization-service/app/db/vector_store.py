@@ -258,6 +258,28 @@ class VectorStore:
             stage_ms or {},
         )
 
+    async def find_unindexed(self, source_type: str, source_ids: Sequence[int]) -> List[int]:
+        """The ids, of those given, that never reached ingestion: no status row (or only a `deleted`
+        one) and no chunks. Chunks count as present because documents indexed before status
+        tracking existed have chunks but no status row.
+        """
+        rows = await self._pool.fetch(
+            """
+            SELECT wanted.source_id FROM unnest($2::bigint[]) AS wanted(source_id)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM ingestion_status s
+                WHERE s.source_type = $1 AND s.source_id = wanted.source_id AND s.state <> 'deleted'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM chunks c WHERE c.chunk_type = $1 AND c.source_id = wanted.source_id
+            )
+            ORDER BY wanted.source_id
+            """,
+            source_type,
+            list(source_ids),
+        )
+        return [row["source_id"] for row in rows]
+
     async def query_ingestion_status(
         self,
         *,

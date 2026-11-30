@@ -228,3 +228,62 @@ groups:
         annotations:
           summary: "Search is BM25-only: the embedding model is failing"
           description: "Check the openai-embedding-3-small route on the LiteLLM gateway. Ingestion resumes by itself once embeddings work again."
+
+  # Ingestion: problems that otherwise only show up as Ask AI quietly not knowing something.
+  - name: ingestion
+    rules:
+      - alert: IngestionDocumentsFailing
+        # One count per failed attempt (vectorization-service app/ingest/status.py). A corrupt file
+        # counts once; an outage (embedding API down) counts on every retry until it recovers.
+        expr: sum by (source_type, stage) (increase(ingest_documents_failed_total[15m])) > 0
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} {{ $labels.source_type }} ingestion attempts failed at {{ $labels.stage }} in the last 15 minutes"
+          description: "Ask AI can't use these until they're fixed. See which ones and why: vectorization-service /ingestion/ (or POST /ingestion/status {\"states\":[\"failed\"]})."
+
+      - alert: IngestionDocumentsStuck
+        # in_progress with no update for 10+ minutes: a worker died mid-document.
+        expr: max(ingest_documents_stuck) > 0
+        for: 10m
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} documents have been stuck mid-ingestion for over 10 minutes"
+          description: "Find them with POST /ingestion/status {\"stale_after_seconds\":600} on vectorization-service, then re-upload or re-save them."
+
+      - alert: IngestionConsumerDown
+        # The Kafka consumer loop crashed while the HTTP side kept serving, so ServiceDown stays
+        # quiet. On AWS the liveness probe (/healthz/live) restarts the pod; locally, restart it.
+        expr: min(ingest_consumer_running) == 0
+        for: 5m
+        labels:
+          severity: critical
+          slo: ingestion
+        annotations:
+          summary: "vectorization-service's Kafka consumer is not running: nothing new reaches Ask AI"
+          description: "Check the vectorization-service log for 'consumer loop crashed', then restart the service."
+
+      - alert: IngestionEventsLost
+        # jira-backend's IngestionReconciler found items whose Kafka event never arrived and re-sent
+        # them. Already repaired; this says events were being lost (Kafka outage, crash after commit).
+        # (increase() extrapolates, so values print as 1.05; the summaries round them.)
+        expr: sum by (type) (increase(ingestion_reconcile_resent_total[1h])) > 0
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} {{ $labels.type }}s never reached Ask AI and were re-sent"
+          description: "They're being indexed now. Look for Kafka publish failures in the jira-backend log around the time they were created."
+
+      - alert: IngestionReconcileNotRunning
+        # 0 means it hasn't finished once since startup, which is normal for its first 10 minutes.
+        expr: max(ingestion_reconcile_last_success_seconds) > 0 and time() - max(ingestion_reconcile_last_success_seconds) > 26 * 3600
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: "jira-backend's ingestion reconciler hasn't finished in over a day"
+          description: "Lost ingestion events aren't being repaired. Check the jira-backend log for 'Ingestion reconcile failed' (usually vectorization-service unreachable)."

@@ -83,6 +83,13 @@ public class CommentService {
         return CommentDto.from(saved);
     }
 
+    /** Sends this comment's ingestion event again; see {@link IssueService#resendContentEvent}. */
+    @Transactional
+    public void resendContentEvent(Long commentId) {
+        commentRepository.findById(commentId)
+                .ifPresent(comment -> applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(comment)));
+    }
+
     @Transactional
     public void delete(Long commentId) {
         Comment comment = commentRepository.findById(commentId).orElse(null);
