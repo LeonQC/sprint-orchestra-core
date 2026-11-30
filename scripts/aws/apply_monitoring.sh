@@ -6,12 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/aws/common.sh
 
-ECR_REGISTRY="$(account_id).dkr.ecr.$AWS_REGION.amazonaws.com"
-export ECR_REGISTRY # envsubst reads it from the environment
+ACCOUNT_ID="$(account_id)"
+ECR_REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+export ACCOUNT_ID ECR_REGISTRY # envsubst reads them from the environment
 
-# shellcheck disable=SC2016 # envsubst gets the literal name, so it replaces only that one
+# shellcheck disable=SC2016 # envsubst gets the literal names, so it replaces only those
 kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/monitoring \
-  | envsubst '${ECR_REGISTRY}' \
+  | envsubst '${ECR_REGISTRY} ${ACCOUNT_ID}' \
   | kubectl apply -f -
 
 for d in prometheus grafana phoenix redis-exporter; do

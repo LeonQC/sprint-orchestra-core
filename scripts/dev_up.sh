@@ -97,6 +97,7 @@ print_status() {
         "Prometheus (metrics):9090" \
         "Grafana (dashboards):3001" \
         "Alertmanager (alerts):9093" \
+        "Mailpit (alert emails):8025" \
     ; do
         name="${row%%:*}"; port="${row##*:}"
         if port_open "$port"; then state="${c_ok}up${c_off}"; else state="${c_warn}down${c_off}"; fi
@@ -237,11 +238,12 @@ if curl -sf -m 3 http://localhost:4000/health/liveliness >/dev/null 2>&1; then
         say_warn "key provisioning failed — run scripts/litellm_provision_keys.sh by hand"
 fi
 
-# --- 2c. observability overlay: Phoenix :6006/:4317, Prometheus :9090, Alertmanager :9093, Grafana :3001
+# --- 2c. observability overlay: Phoenix :6006/:4317, Prometheus :9090, Alertmanager :9093, Grafana :3001,
+#         Mailpit :8025 (where alert emails land)
 #         Before ai-service, so its first spans have somewhere to go. A separate compose file, so a
 #         plain `docker compose up` still doesn't start it. --------------------------------------
-echo "--- observability (Phoenix / Prometheus / Alertmanager / Grafana) ---"
-if port_open 4317 && port_open 9090 && port_open 9093 && port_open 3001; then
+echo "--- observability (Phoenix / Prometheus / Alertmanager / Mailpit / Grafana) ---"
+if port_open 4317 && port_open 9090 && port_open 9093 && port_open 8025 && port_open 3001; then
     say_ok "already up"
 else
     # One-time: Phoenix keeps its traces (and the per-user AI cost ledger) in this Postgres database,
@@ -255,6 +257,7 @@ else
     wait_for_port 4317 60 "Phoenix collector"
     wait_for_port 9090 30 "Prometheus"
     wait_for_port 9093 30 "Alertmanager"
+    wait_for_port 8025 30 "Mailpit"
     wait_for_port 3001 30 "Grafana"
 fi
 

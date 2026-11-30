@@ -14,11 +14,11 @@ and the rest of its setup, is in [sprint-orchestra-studio's docs/DEPLOYMENT.md](
 | Where | What | Changes |
 |---|---|---|
 | `scripts/aws/bootstrap_state.sh` | The S3 bucket that holds Terraform state (versioned, encrypted, HTTPS only) | Once per account |
-| `infra/base/` | ECR, secrets (empty), attachments bucket, log group, certificate, GitHub OIDC roles, budget | Once; kept by `down` |
+| `infra/base/` | ECR, secrets (empty), attachments bucket, log group, certificate, GitHub OIDC roles, budget, alerts SNS topic | Once; kept by `down` |
 | `infra/runtime/` | VPC, NAT, endpoints, EKS + Fargate, IRSA roles, RDS, OpenSearch, ElastiCache, WAF | Created by `up`, destroyed by `down` |
 | `infra/db/` | One-time SQL for a new, empty RDS instance | Run by `up` when there's no snapshot |
 | `deploy/k8s/aws/` | The app: services, Kafka, LiteLLM, ExternalSecrets, HPAs, Ingress | Every deploy |
-| `deploy/k8s/monitoring/` | Prometheus, Grafana, Phoenix, redis-exporter | `up` |
+| `deploy/k8s/monitoring/` | Prometheus (+ Alertmanager sidecar that emails alerts via SNS), Grafana, Phoenix, redis-exporter | `up` |
 | `scripts/aws/` | `up`, `down`, `pause`, `resume`, `apply_app`, `dns`, ... | |
 | `.github/workflows/` | `infra.yml` (button: up/pause/resume/down), `deploy.yml` (after CI) | |
 
@@ -41,6 +41,10 @@ Laptop tools: `brew install awscli kubectl helm terraform jq gettext`. Log in wi
    terraform -chdir=infra/base apply
    terraform -chdir=infra/base output acm_validation   # add as CNAME in Cloudflare, DNS only
    ```
+
+   The same apply creates the `orchestra-alerts` SNS topic that Prometheus alerts are emailed
+   through, subscribed to `alert_email`. SNS emails that address a confirmation link once; with the
+   placeholder default (`oncall@example.com`) nothing is delivered, so set a real one to get alerts.
 
    The same apply creates the frontend's Amplify app. Its two DNS records
    (`amplify_dns_records`) and the studio repo's GitHub variables

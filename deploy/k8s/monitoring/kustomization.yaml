@@ -1,6 +1,6 @@
-# Prometheus, Grafana, Phoenix and redis-exporter, as on the laptop (no Alertmanager: firing alerts
-# show on Prometheus's own Alerts page). Applied by
-# scripts/aws/apply_monitoring.sh, which fills in ${ECR_REGISTRY} and passes
+# Prometheus (with Alertmanager as a sidecar, emailing alerts through SNS), Grafana, Phoenix and
+# redis-exporter, as on the laptop. Applied by
+# scripts/aws/apply_monitoring.sh, which fills in ${ECR_REGISTRY} and ${ACCOUNT_ID} and passes
 # --load-restrictor LoadRestrictionsNone: the config files are the repo's observability/ files,
 # turned into ConfigMaps here, so there is only one copy of each.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -19,6 +19,8 @@ configMapGenerator:
     files: [prometheus.yml=../../../observability/k8s/prometheus.yml]
   - name: prometheus-rules
     files: [slo.yml=../../../observability/rules/slo.yml]
+  - name: alertmanager-config
+    files: [alertmanager.yml=../../../observability/k8s/alertmanager.yml]
   - name: grafana-datasources
     files: [prometheus.yml=../../../observability/grafana/provisioning/datasources/prometheus.yml]
   - name: grafana-dashboard-provider

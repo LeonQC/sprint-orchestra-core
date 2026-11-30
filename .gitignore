@@ -75,9 +75,6 @@ Thumbs.db
 seed-data/atlascart/generated/
 .mcp.json
 
-# Alertmanager Slack webhook (secret)
-observability/alertmanager/slack_webhook_url
-
 # Eval output, rewritten on every run
 ai-service/eval/results/
 

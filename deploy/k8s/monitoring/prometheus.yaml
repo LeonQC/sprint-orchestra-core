@@ -2,6 +2,9 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: prometheus
+  annotations:
+    # IRSA for the Alertmanager sidecar: may publish to the orchestra-alerts SNS topic, nothing else.
+    eks.amazonaws.com/role-arn: arn:aws:iam::${ACCOUNT_ID}:role/orchestra-alertmanager
 ---
 # Prometheus may only list pods, to find what to scrape; nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -42,14 +45,32 @@ spec:
             - --storage.tsdb.retention.time=2d
           ports: [{ containerPort: 9090 }]
           resources:
-            requests: { cpu: 250m, memory: 512Mi }
-            limits: { memory: 512Mi }
+            # Together with the sidecar below: 250m / 512Mi, the same Fargate size as before.
+            requests: { cpu: 200m, memory: 448Mi }
+            limits: { memory: 448Mi }
           volumeMounts:
             - { name: config, mountPath: /etc/prometheus/prometheus.yml, subPath: prometheus.yml }
             - { name: rules, mountPath: /etc/prometheus/rules }
+        # Emails firing alerts through SNS (observability/k8s/alertmanager.yml). A sidecar rather than
+        # its own Deployment, so it costs no extra Fargate pod; Prometheus reaches it on localhost.
+        - name: alertmanager
+          image: ${ECR_REGISTRY}/docker-hub/prom/alertmanager:v0.27.0 # same as docker-compose.observability.yml
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+          ports: [{ containerPort: 9093 }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: alertmanager-config, mountPath: /etc/alertmanager }
+            - { name: alertmanager-data, mountPath: /alertmanager }
       volumes:
         - { name: config, configMap: { name: prometheus-config } }
         - { name: rules, configMap: { name: prometheus-rules } }
+        - { name: alertmanager-config, configMap: { name: alertmanager-config } }
+        # Silences and "already sent" notes; losing them on a restart only means a repeat email.
+        - { name: alertmanager-data, emptyDir: {} }
 ---
 apiVersion: v1
 kind: Service

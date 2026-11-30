@@ -22,6 +22,8 @@ locals {
     "orchestra-vectorization-service" = "orchestra:vectorization-service"
     "orchestra-external-secrets"      = "external-secrets:external-secrets"
     "orchestra-lb-controller"         = "kube-system:aws-load-balancer-controller"
+    # Alertmanager runs as a sidecar in the Prometheus pod, so it has Prometheus's service account.
+    "orchestra-alertmanager" = "monitoring:prometheus"
   }
 }
 
@@ -104,4 +106,17 @@ resource "aws_iam_policy" "lb_controller" {
 resource "aws_iam_role_policy_attachment" "lb_controller" {
   role       = aws_iam_role.irsa["orchestra-lb-controller"].name
   policy_arn = aws_iam_policy.lb_controller.arn
+}
+
+# Alertmanager may publish to the alerts topic (infra/base/alerts.tf), and nothing else.
+data "aws_iam_policy_document" "alertmanager" {
+  statement {
+    actions   = ["sns:Publish"]
+    resources = ["arn:aws:sns:us-east-1:${local.account_id}:orchestra-alerts"]
+  }
+}
+
+resource "aws_iam_role_policy" "alertmanager" {
+  role   = aws_iam_role.irsa["orchestra-alertmanager"].id
+  policy = data.aws_iam_policy_document.alertmanager.json
 }

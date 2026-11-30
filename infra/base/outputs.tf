@@ -8,6 +8,10 @@ output "certificate_arn" {
   value = aws_acm_certificate.api.arn
 }
 
+output "alerts_topic_arn" {
+  value = aws_sns_topic.alerts.arn
+}
+
 output "attachments_bucket" {
   value = aws_s3_bucket.attachments.bucket
 }

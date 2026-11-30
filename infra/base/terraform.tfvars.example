@@ -5,3 +5,4 @@ github_owner = "your-github-name"  # exactly as in https://github.com/<this>/spr
 # github_frontend_repo = "sprint-orchestra-studio"
 budget_email = "you@example.com"
 # monthly_budget_usd = 50
+# alert_email = "oncall@example.com"  # Prometheus alerts; SNS emails a confirmation link first

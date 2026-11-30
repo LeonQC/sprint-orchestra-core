@@ -5,13 +5,12 @@ exposes: metrics (`GET /metrics` in `vectorization-service` and `ai-service`, `a
 each; `/actuator/prometheus` in `jira-backend`), and distributed traces — LLM calls plus retrieval, across `ai-service` and
 `vectorization-service`, joined by W3C `traceparent` (see each service's `app/tracing.py`), with the
 LiteLLM proxy exporting its own gateway-side spans when traffic routes through it. Kept out of the main
-`docker-compose.yml`, so a plain `docker compose up` doesn't start five extra containers.
+`docker-compose.yml`, so a plain `docker compose up` doesn't start six extra containers.
 `scripts/dev_up.sh` does start it; the commands below run it on its own.
 
 On AWS the same containers run as pods on EKS (`deploy/k8s/monitoring/`), with this directory's
-files mounted as ConfigMaps, minus Alertmanager: AWS sends no notifications, so firing alerts are read
-on Prometheus's own Alerts page. `k8s/prometheus.yml` is the one AWS-only file: Prometheus's Kubernetes
-targets.
+files mounted as ConfigMaps. Two files are AWS-only: `k8s/prometheus.yml` (Prometheus's Kubernetes
+targets) and `k8s/alertmanager.yml` (alerts go to an SNS topic that emails, instead of to Mailpit).
 
 ## Run it
 
@@ -27,7 +26,8 @@ docker compose -f observability/docker-compose.observability.yml up -d
 open http://localhost:3001   # Grafana — anonymous admin access locally, see Security note
 open http://localhost:6006   # Phoenix — trace explorer
 open http://localhost:9090/alerts   # Prometheus — SLO alert state (see "Service-level objectives")
-open http://localhost:9093          # Alertmanager — what was sent to Slack, and silences
+open http://localhost:9093          # Alertmanager — what was sent, and silences
+open http://localhost:8025          # Mailpit — the alert emails themselves
 ```
 
 ## Traces (Phoenix)
@@ -218,22 +218,21 @@ curl -X POST "localhost:8081/internal/ingestion/reconcile?dryRun=true" -H "X-Int
 It catches items that never arrived, not lost edits: an issue publishes only when its title,
 description or parent change, so `updated_at` can't tell a lost edit from a status change.
 
-### Getting alerts to Slack (Alertmanager)
+### Getting alerts by email (Alertmanager)
 
-Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) sends
-it to Slack, groups alerts from the same incident into one message, repeats it every 4 hours while it
-keeps firing, sends a "resolved" message when it stops, and drops a warning when a critical alert for
-the same job is already firing.
+Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) emails
+it, groups alerts from the same incident into one message, repeats it every 4 hours while it keeps
+firing, sends a "resolved" message when it stops, and drops a warning when a critical alert for the
+same job is already firing.
 
-The Slack webhook URL is a secret, so it is read from a gitignored file:
+Locally the email goes to `oncall@example.com` through Mailpit, a fake mail server that keeps every
+message instead of delivering it: read them at http://localhost:8025. Nothing leaves the laptop.
 
-```bash
-# Slack: Apps -> Incoming Webhooks -> Add to a channel, copy the URL
-echo -n 'https://hooks.slack.com/services/...' > observability/alertmanager/slack_webhook_url
-docker restart orchestra-alertmanager
-```
+On AWS, Alertmanager runs as a sidecar in the Prometheus pod and publishes to the `orchestra-alerts`
+SNS topic (`infra/base/alerts.tf`), which emails the `alert_email` subscriber. SNS first emails that
+address a confirmation link; the default `oncall@example.com` can't receive it, so set a real address
+in `infra/base/terraform.tfvars` to actually get alerts.
 
-Without that file, alerts still show at `:9093`; only the Slack send fails (in the container log).
 `ServiceDown` covers the case no other alert can: a service that stopped answering Prometheus at all.
 
 ## Redis metrics (`redis-exporter`)
