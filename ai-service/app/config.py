@@ -138,6 +138,10 @@ class Settings(BaseSettings):
     # Also signs AI feedback receipts, so jira-backend must hold the same value.
     internal_service_token: str = "dev-internal-service-token-min-32-chars-long!!"
 
+    # Browser origins allowed to call this service directly, comma-separated (https://app.<domain> on AWS).
+    # Empty locally: the Vite proxy makes every call same-origin.
+    cors_allowed_origins: str = ""
+
     # --- Per-user AI limits (app/auth/user_quota.py), counted in Redis at redis_url ---
     # Checked only on endpoints that start new AI work, only for JWT users.
     user_quota_enabled: bool = True

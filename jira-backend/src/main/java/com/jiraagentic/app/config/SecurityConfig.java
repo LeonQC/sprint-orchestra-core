@@ -9,6 +9,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -53,6 +54,10 @@ public class SecurityConfig {
             JwtUserAuthenticationConverter jwtUserAuthenticationConverter
     ) throws Exception {
         http
+                // Finds CorsConfig's bean by its name, corsConfigurationSource. Must stay explicit: Spring
+                // only turns CORS on by itself when there is exactly one CorsConfigurationSource bean,
+                // and Spring MVC registers another, so without this a preflight (no token) gets 401.
+                .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
                 // Saving the request a 401 interrupted would put a session in Redis for every
                 // anonymous call; nothing here replays it.

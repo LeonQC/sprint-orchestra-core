@@ -9,6 +9,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import redis.asyncio as redis
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.agent.crag_loop import CragAgent
@@ -281,17 +282,37 @@ async def lifespan(app: FastAPI):
         logger.info("stopped %s", settings.service_name)
 
 
+def cors_origins(value: str) -> List[str]:
+    """Comma-separated origins from AI_CORS_ALLOWED_ORIGINS, e.g. the Amplify URL."""
+    origins = []
+    for item in value.split(","):
+        item = item.strip()
+        if item:
+            origins.append(item)
+    return origins
+
+
 app = FastAPI(title="AI Service (Agentic RAG)", version="0.1.0", lifespan=lifespan)
 app.add_middleware(ObservabilityMiddleware)
 # Puts the caller in the OTel context before any span exists, so SDK spans with token counts also
 # carry who spent them.
 app.add_middleware(CallerAttributeMiddleware)
-# Added last so it runs first: nothing else sees a request, or its X-User-Id, before it's verified.
-# No CORS: browsers reach this through the same-origin dev proxy / CloudFront, never directly.
+# Nothing else sees a request, or its X-User-Id, before it's verified.
 app.add_middleware(
     RequestAuthMiddleware,
     verifier=JwtVerifier(get_settings().jwt_jwks_url, get_settings().jwt_issuer),
     internal_token=get_settings().internal_service_token,
+)
+# Added last so it wraps auth: a 401 still carries CORS headers, or the browser reports a CORS error
+# instead of the real status. Empty list (the local default) = no cross-origin access, as before.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins(get_settings().cors_allowed_origins),
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    # traceparent: Ask AI sends it on follow-up questions, so a conversation is one trace. Without it
+    # here the browser blocks every follow-up question at the preflight.
+    allow_headers=["Authorization", "Content-Type", "traceparent"],
+    max_age=600,
 )
 app.include_router(router)
 app.include_router(sprint_recovery_router)
