@@ -1,0 +1,24 @@
+# Turns on Fargate's built-in Fluent Bit: every pod's stdout goes to CloudWatch Logs, one log stream
+# per container. The namespace name and label are fixed by EKS. Applied by up.sh before any app pod
+# starts; pods already running pick it up only after a restart.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aws-observability
+  labels:
+    aws-observability: enabled
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-logging
+  namespace: aws-observability
+data:
+  output.conf: |
+    [OUTPUT]
+        Name              cloudwatch_logs
+        Match             *
+        region            us-east-1
+        log_group_name    /eks/orchestra/pods
+        log_stream_prefix pod-
+        auto_create_group false

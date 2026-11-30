@@ -7,7 +7,7 @@ How the Sprint Orchestra services fit together. The AI layer has its own documen
 
 ```mermaid
 flowchart TB
-  FE[React SPA<br/>sprint-orchestra-studio] --> EDGE[CloudFront + internal ALB<br/>local: Vite dev proxy]
+  FE[React SPA<br/>sprint-orchestra-studio] --> EDGE[public ALB + WAF<br/>local: Vite dev proxy]
   EDGE -->|/api/**| CORE[jira-backend<br/>issues · sprints · comments<br/>attachments · events]
   EDGE -->|/api/ai/** · SSE| AI[ai-service<br/>Ask AI · planning<br/>sprint recovery · MCP]
   CORE -->|AFTER_COMMIT events| K[[Kafka]]
@@ -34,7 +34,7 @@ flowchart TB
 
 ## Principles
 
-- **The edge only routes.** CloudFront and the ALB (or the Vite proxy locally) send `/api/ai/**` to
+- **The edge only routes.** The ALB (or the Vite proxy locally) sends `/api/ai/**` to
   ai-service with the prefix stripped, and everything else under `/api/**` to jira-backend. Each
   service verifies the RS256 JWT itself against jira-backend's `/.well-known/jwks.json`. Service-to-
   service calls use a separate internal token.

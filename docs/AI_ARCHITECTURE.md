@@ -25,7 +25,7 @@ Services refer to models only by gateway route alias, so changing a model is a g
 
 ```mermaid
 flowchart TB
-  UI[React SPA] -->|JWT| EDGE[AWS CloudFront + internal ALB<br/>local: Vite proxy]
+  UI[React SPA] -->|JWT| EDGE[AWS public ALB<br/>local: Vite proxy]
   EXT[Claude Code / Cursor] -->|JWT, MCP| EDGE
   EDGE -->|/api/**| CORE[jira-backend]
   EDGE -->|/api/ai/**| AI[ai-service]
@@ -46,7 +46,7 @@ owns the feature composes them.**
 
 | Component | Owns |
 |-----------|------|
-| Edge | AWS CloudFront and an internal Application Load Balancer that only CloudFront can reach (locally the Vite dev proxy). Routing only; each service verifies the JWT itself. The same images run locally and on AWS; only environment variables differ. |
+| Edge | A public Application Load Balancer created from a Kubernetes Ingress, with WAF and an ACM certificate (locally the Vite dev proxy). Routing only; each service verifies the JWT itself. The same images run locally and on AWS; only environment variables differ. |
 | `jira-backend` | Jira data and every Jira write, the search bar, Kafka events, signing login JWTs |
 | `vectorization-service` | The RAG index: ingestion, chunking, embedding, hybrid search, forwarding structured queries to jira-backend ([README](../vectorization-service/README.md)) |
 | `ai-service` | Ask AI, the AI features, LangGraph workflows, the answer cache, the MCP server ([README](../ai-service/README.md)) |

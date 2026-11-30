@@ -1,0 +1,42 @@
+# Traces of one request across ai-service, vectorization-service and LiteLLM. Kept only while the pod
+# lives (SQLite on the pod's own disk): a demo's traces are there during the demo, and nothing is
+# carried into the RDS snapshot. Locally, Phoenix still writes to Postgres.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: phoenix }
+  template:
+    metadata:
+      labels: { app: phoenix }
+    spec:
+      containers:
+        - name: phoenix
+          image: ${ECR_REGISTRY}/docker-hub/arizephoenix/phoenix:version-19.5.0 # same as locally
+          ports:
+            - { containerPort: 6006 } # UI
+            - { containerPort: 4317 } # OTLP gRPC, where the services send spans
+          env:
+            # No PHOENIX_SQL_DATABASE_URL: Phoenix then keeps its SQLite file in this folder.
+            - { name: PHOENIX_WORKING_DIR, value: /data/phoenix }
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          emptyDir: {} # deleted with the pod
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix
+spec:
+  selector: { app: phoenix }
+  ports:
+    - { name: ui, port: 6006, targetPort: 6006 }
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }

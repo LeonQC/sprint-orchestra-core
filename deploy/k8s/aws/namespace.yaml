@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orchestra
+  labels:
+    # A rolling deploy waits until the ALB itself sees the new pod healthy before stopping an old one.
+    elbv2.k8s.aws/pod-readiness-gate-inject: enabled

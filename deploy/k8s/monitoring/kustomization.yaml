@@ -1,0 +1,27 @@
+# Prometheus, Grafana, Phoenix and redis-exporter, as on the laptop (no Alertmanager: firing alerts
+# show on Prometheus's own Alerts page). Applied by
+# scripts/aws/apply_monitoring.sh, which fills in ${ECR_REGISTRY} and passes
+# --load-restrictor LoadRestrictionsNone: the config files are the repo's observability/ files,
+# turned into ConfigMaps here, so there is only one copy of each.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - namespace.yaml
+  - external-secrets.yaml
+  - prometheus.yaml
+  - grafana.yaml
+  - phoenix.yaml
+  - redis-exporter.yaml
+
+configMapGenerator:
+  - name: prometheus-config
+    files: [prometheus.yml=../../../observability/k8s/prometheus.yml]
+  - name: prometheus-rules
+    files: [slo.yml=../../../observability/rules/slo.yml]
+  - name: grafana-datasources
+    files: [prometheus.yml=../../../observability/grafana/provisioning/datasources/prometheus.yml]
+  - name: grafana-dashboard-provider
+    files: [dashboards.yml=../../../observability/grafana/provisioning/dashboards/dashboards.yml]
+  - name: grafana-dashboards
+    files: [rag-platform.json=../../../observability/grafana/dashboards/rag-platform.json]

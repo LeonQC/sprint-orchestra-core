@@ -80,3 +80,11 @@ observability/alertmanager/slack_webhook_url
 
 # Eval output, rewritten on every run
 ai-service/eval/results/
+
+# ========== Terraform (infra/) ==========
+# Providers are downloaded on init; state lives in S3 (scripts/aws/bootstrap_state.sh), never here.
+.terraform/
+*.tfstate
+*.tfstate.*
+# Account-specific values; terraform.tfvars.example shows the shape.
+terraform.tfvars

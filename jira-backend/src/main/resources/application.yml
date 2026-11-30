@@ -1,5 +1,5 @@
 server:
-  # Browsers reach this through the Vite dev proxy locally (CloudFront + ALB on AWS), never directly.
+  # Browsers reach this through the Vite dev proxy locally (the ALB on AWS), never directly.
   port: 8081
 
 spring:

@@ -1,0 +1,32 @@
+# The app on EKS. Don't `kubectl apply -k` this folder directly: ${...} values are filled in by
+# scripts/aws/apply_app.sh (envsubst), from the aws-endpoints ConfigMap that up.sh writes.
+#
+# ${ECR_REGISTRY}       <account>.dkr.ecr.us-east-1.amazonaws.com
+# ${IMAGE_TAG}          the git sha being deployed
+# ${ACCOUNT_ID}         for the IRSA role ARNs on the ServiceAccounts
+# ${API_DOMAIN}         api.<domain>
+# ${FRONTEND_ORIGIN}    https://app.<domain> (the frontend on Amplify)
+# ${CERTIFICATE_ARN}, ${WAF_ACL_ARN}, ${ATTACHMENTS_BUCKET}
+#
+# $(NAME) (round brackets) is Kubernetes' own syntax: a value built from env vars defined above it in
+# the same container. envsubst leaves it alone.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - external-secrets.yaml
+  - kafka.yaml
+  - litellm.yaml
+  - jira-backend.yaml
+  - ai-service.yaml
+  - vectorization-service.yaml
+  - hpa.yaml
+  - ingress.yaml
+
+# The same file the local docker-compose mounts. Needs --load-restrictor LoadRestrictionsNone
+# because it is outside this folder (apply_app.sh passes it).
+configMapGenerator:
+  - name: litellm-config
+    namespace: orchestra
+    files:
+      - config.yaml=../../../litellm-gateway/config.yaml

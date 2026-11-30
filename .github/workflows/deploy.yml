@@ -1,0 +1,137 @@
+name: deploy
+
+# Puts a commit on the running AWS environment after CI has passed on it. Skips (green) when no
+# environment is running, and when the repo has no AWS set up yet (no AWS_DEPLOY_ROLE_ARN variable).
+on:
+  workflow_run: # after CI, so a failing test never reaches AWS
+    workflows: [CI]
+    types: [completed]
+    branches: [master, "feat/**"]
+  workflow_dispatch: # by hand
+  workflow_call: # what `infra up` calls at the end
+
+permissions:
+  id-token: write # lets the job ask GitHub for the OIDC token it trades for AWS keys
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER: orchestra
+  # workflow_run: the commit CI tested, not whatever the branch points at now.
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  check:
+    # After CI, only a push to this repo counts. CI also runs for pull requests, including ones from
+    # other people's forks, and workflow_run's `branches` filter matches only the branch NAME: a fork
+    # PR from a branch called feat/x would otherwise deploy the stranger's code with this repo's role.
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      (github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    outputs:
+      up: ${{ steps.cluster.outputs.up }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: cluster
+        run: |
+          if ! aws eks describe-cluster --name "$CLUSTER" >/dev/null 2>&1; then
+            echo "::notice::No environment is running, so nothing was deployed. Start one with the infra workflow."
+            echo "up=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Paused (pause.sh stops RDS): deploying now would scale the pods back up, and they would
+          # crash without their database. Not "backing-up": RDS shows that right after `up`.
+          db=$(aws rds describe-db-instances --db-instance-identifier orchestra \
+                 --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null || echo missing)
+          case "$db" in
+            stopped|stopping)
+              echo "::notice::The environment is paused (RDS is $db), so nothing was deployed. Resume it with the infra workflow."
+              echo "up=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "up=true" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.up == 'true'
+    runs-on: ubuntu-latest
+    # Same group as the infra job: a deploy never runs while `up` or `down` is changing the
+    # environment (e.g. re-creating the Ingress, and with it the ALB, halfway through a `down`), and
+    # two pushes wait for each other. Set on the job, not the workflow: infra.yml calls this file, and
+    # one group at both levels would make the call wait for itself.
+    concurrency:
+      group: aws-environment
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false # the scripts below never need git push rights
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
+
+      - name: Build and push the images
+        env:
+          REG: ${{ steps.ecr.outputs.registry }}
+        run: |
+          for svc in jira-backend vectorization-service ai-service; do
+            # Tags are immutable in ECR, so a re-run (or `up` on an already deployed commit) must not
+            # push again: reuse the image that's there.
+            if aws ecr describe-images --repository-name "$svc" --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+              echo "$svc:$SHA is already in ECR"
+              continue
+            fi
+            if [ "$svc" = jira-backend ]; then
+              docker build -f jira-backend/Dockerfile -t "$REG/$svc:$SHA" .   # needs the Gradle root
+            else
+              docker build -t "$REG/$svc:$SHA" "$svc"
+            fi
+            docker push "$REG/$svc:$SHA"
+          done
+
+      - name: Apply the manifests
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+          scripts/aws/apply_app.sh "$SHA"
+
+      - name: Point api.<domain> at the ALB
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          API_DOMAIN: ${{ vars.API_DOMAIN }}
+        run: |
+          # The ALB appears a minute or two after the Ingress is first applied.
+          kubectl wait ingress/orchestra -n orchestra --timeout=10m \
+            --for=jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+          aws elbv2 wait load-balancer-available --names orchestra-public
+          scripts/aws/dns.sh point
+
+      - name: Smoke test
+        env:
+          API: https://${{ vars.API_DOMAIN }}
+          WEB: ${{ vars.FRONTEND_ORIGIN }}
+        run: |
+          code() { curl -s -o /dev/null -w '%{http_code}' "$1"; }
+          for _ in $(seq 1 30); do [ "$(code "$API/api/auth/config")" = 200 ] && break; sleep 10; done
+          test "$(code "$API/api/spaces")" = 401        # reaches jira-backend, needs a token
+          test "$(code "$API/api/ai/metrics")" = 404    # internal path stays blocked
+          # The page's origin must pass CORS: otherwise curl works but every call fails in the browser.
+          allows_web() {
+            curl -s -o /dev/null -D - -X OPTIONS "$API$1" -H "Origin: $WEB" \
+              -H 'Access-Control-Request-Method: POST' -H "Access-Control-Request-Headers: $2" \
+              | grep -qi "^access-control-allow-origin: $WEB" || { echo "CORS refuses $WEB on $1"; exit 1; }
+          }
+          allows_web /api/spaces authorization,content-type
+          allows_web /api/ai/ask/stream authorization,content-type,traceparent
+          echo "Deployed $SHA to $API"

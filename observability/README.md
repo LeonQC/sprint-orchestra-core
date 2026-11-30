@@ -8,8 +8,10 @@ LiteLLM proxy exporting its own gateway-side spans when traffic routes through i
 `docker-compose.yml`, so a plain `docker compose up` doesn't start five extra containers.
 `scripts/dev_up.sh` does start it; the commands below run it on its own.
 
-On AWS the same containers run on ECS: `aws/` has the images (the official ones with this
-directory's config copied in) and Prometheus's AWS targets.
+On AWS the same containers run as pods on EKS (`deploy/k8s/monitoring/`), with this directory's
+files mounted as ConfigMaps, minus Alertmanager: AWS sends no notifications, so firing alerts are read
+on Prometheus's own Alerts page. `k8s/prometheus.yml` is the one AWS-only file: Prometheus's Kubernetes
+targets.
 
 ## Run it
 

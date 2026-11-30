@@ -166,3 +166,60 @@ jobs:
       - run: docker build -t sprint-orchestra/postgres:15-pgvector docker/postgres
       - run: docker build -t sprint-orchestra/vectorization-service vectorization-service
       - run: docker build -t sprint-orchestra/ai-service ai-service
+
+  # The AWS files (infra/, deploy/k8s/, scripts/aws/) are otherwise only exercised by a real `up`, which
+  # is where a typo would surface. Offline checks only: no AWS account or credentials involved.
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.17.0
+      - name: Terraform format and validate
+        run: |
+          terraform fmt -check -recursive infra
+          for stack in base runtime; do
+            terraform -chdir="infra/$stack" init -backend=false -input=false
+            terraform -chdir="infra/$stack" validate
+          done
+      - name: Kubernetes manifests
+        env:
+          # Placeholders for what apply_app.sh fills in, so the rendered YAML is complete.
+          IMAGE_TAG: ci
+          ACCOUNT_ID: "123456789012"
+          ECR_REGISTRY: 123456789012.dkr.ecr.us-east-1.amazonaws.com
+          API_DOMAIN: api.example.com
+          FRONTEND_ORIGIN: https://app.example.com
+          CERTIFICATE_ARN: arn:aws:acm:us-east-1:123456789012:certificate/ci
+          WAF_ACL_ARN: arn:aws:wafv2:us-east-1:123456789012:regional/webacl/ci/ci
+          ATTACHMENTS_BUCKET: orchestra-attachments-123456789012
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          # Single quotes on purpose (here and in the grep below): the literal ${...} names.
+          # shellcheck disable=SC2016
+          vars='${IMAGE_TAG} ${ACCOUNT_ID} ${ECR_REGISTRY} ${API_DOMAIN} ${FRONTEND_ORIGIN} ${CERTIFICATE_ARN} ${WAF_ACL_ARN} ${ATTACHMENTS_BUCKET}'
+          {
+            kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/aws | envsubst "$vars"
+            echo ---
+            kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s/monitoring | envsubst "$vars"
+            echo ---
+            cat deploy/k8s/secret-store.yaml
+          } > rendered.yaml
+          # A ${...} left over means a placeholder the scripts don't fill in.
+          # shellcheck disable=SC2016
+          if grep -n '\${' rendered.yaml; then exit 1; fi
+          # CRDs (ExternalSecret, ClusterSecretStore) are checked against the community schema catalog.
+          ./kubeconform -strict -summary -kubernetes-version 1.33.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered.yaml deploy/k8s/aws/fargate-logging.yaml
+      - name: Prometheus config and alert rules (AWS version)
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/observability/k8s/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/observability/rules:/etc/prometheus/rules:ro" \
+            prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+      - name: Shell scripts
+        run: shellcheck -x scripts/aws/*.sh

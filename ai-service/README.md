@@ -366,7 +366,7 @@ Durable-workflow integration tests use PostgreSQL when it is reachable; CI start
 
 ## Deployment
 
-Route only the public `/api/ai/**` paths to this service (CloudFront → internal ALB). It verifies every request's JWT itself;
+Route only the public `/api/ai/**` paths to this service (the ALB's Ingress rules on AWS). It verifies every request's JWT itself;
 `/metrics`, `/healthz*` and `/stats` must stay internal.
 
 The service uses one PostgreSQL instance: business records in `pocdb.public` (read through

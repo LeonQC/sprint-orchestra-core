@@ -209,8 +209,8 @@ VEC_PG_DSN=postgresql://rag:rag123@localhost:5432/pocdb
 ```
 
 New volumes get the schema from `schema/rag_schema.sql` and the role from
-`docker/postgres/010_init_rag.sql`. On RDS, run `python -m scripts.bootstrap_rag` with
-deployment-only credentials before starting workers.
+`docker/postgres/010_init_rag.sql`. On RDS, `scripts/aws/db_setup.sh` does the same with
+`infra/db/rag_role.sql`, as the RDS admin, before any worker starts.
 
 ## Index freshness token (`GET /index/watermark`)
 

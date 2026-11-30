@@ -36,7 +36,7 @@ Not yet hardened for multi-tenant production; the open items are listed under
 
 ```mermaid
 flowchart LR
-  UI[React SPA] -->|JWT| EDGE[Vite dev proxy :5173 / AWS CloudFront + ALB]
+  UI[React SPA] -->|JWT| EDGE[Vite dev proxy :5173 / AWS public ALB]
   EDGE -->|/api/**| CORE[jira-backend :8081]
   EDGE -->|/api/ai/** prefix stripped| AI[ai-service :8200]
   AI -.->|public key| CORE
@@ -57,7 +57,7 @@ flowchart LR
 ```
 
 The browser talks to one origin. Locally that is the Vite dev server, which proxies `/api/ai/*` to
-ai-service and the rest of `/api` to jira-backend; on AWS, CloudFront and an Application Load Balancer do the same routing. There is no gateway service doing authentication: every
+ai-service and the rest of `/api` to jira-backend; on AWS, a public Application Load Balancer (created from a Kubernetes Ingress) does the same routing. There is no gateway service doing authentication: every
 request to jira-backend or ai-service needs either a user JWT, which the service verifies itself, or
 the internal service token (`X-Internal-Token`), used by ai-service, eval scripts, and ops scripts.
 Ports `8081`, `8100`, and `8200` should still stay off the public internet.
@@ -73,11 +73,14 @@ read the source through jira-backend, while semantic search uses `rag.chunks`.
 | `jira-backend/` | Spring Boot domain API, business data, search bar (OpenSearch), object storage, and Kafka publishing |
 | `vectorization-service/` | Kafka ingestion, document extraction/chunking, embeddings, pgvector, hybrid retrieval, reranking |
 | `ai-service/` | Corrective RAG, structured tools, drafting/planning, LangGraph rollout and sprint recovery, MCP server, eval gate |
-| `docs/` | Architecture, schema/API design, AWS deployment, and an ER diagram |
+| `docs/` | Architecture, schema/API design, and an ER diagram |
 | `observability/` | Optional Prometheus, Grafana, and Phoenix overlay |
 | `litellm-gateway/` | LLM/embedding egress gateway — per-service keys, budgets, rate limits, model routing, trace export |
 | `seed-data/` | Demo workspaces for local and staging environments |
-| `scripts/` | Local stack, test and eval orchestration |
+| `scripts/` | Local stack, test and eval orchestration; `scripts/aws/` creates, deploys to and destroys the AWS environment |
+| `infra/` | Terraform for AWS (EKS on Fargate, RDS, OpenSearch, ElastiCache, WAF, GitHub OIDC roles) and the one-time database setup |
+| `deploy/k8s/` | Kubernetes manifests for the services and the monitoring stack on EKS |
+| `.github/workflows/` | CI on every push; `infra` (create / pause / resume / destroy, by hand) and `deploy` (after CI) for AWS |
 
 Important documents:
 
@@ -88,6 +91,7 @@ Important documents:
 - [Database schema](docs/DATABASE_SCHEMA_CORE.md)
 - [Core API design](docs/API_DESIGN_CORE.md)
 - [AI Feedback](docs/AI_FEEDBACK.md)
+- [AWS deployment](infra/README.md)
 
 ## Local development
 
@@ -262,7 +266,7 @@ Before handling real users or exposing this publicly, at minimum:
   needs the internal service token.
 - Enforce membership/role authorization consistently on every core resource mutation and remove APIs
   that accept an arbitrary user id as their authorization source.
-- Bind internal ports to private interfaces/security groups; expose only HTTPS through CloudFront.
+- Bind internal ports to private interfaces/security groups; expose only HTTPS through the ALB.
 - Add WAF rate rules at the edge. Per-user AI limits already exist in ai-service (20 requests a
   minute, $2 a day by default), and LiteLLM budgets cap each service's total.
 - Replace default JWT/internal/LiteLLM/DB/MinIO secrets, restrict CORS, enable TLS, and store secrets
