@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +25,14 @@ class GlobalExceptionHandlerTest {
         ResponseEntity<ErrorResponse> response =
                 handler.handleGeneric(new HttpRequestMethodNotSupportedException("PUT"));
         assertThat(response.getStatusCode().value()).isEqualTo(405);
+    }
+
+    @Test
+    void tooLargeUploadIs413WithTheLimit() {
+        ResponseEntity<ErrorResponse> response =
+                handler.handleUploadTooLarge(new MaxUploadSizeExceededException(-1));
+        assertThat(response.getStatusCode().value()).isEqualTo(413);
+        assertThat(response.getBody().message()).isEqualTo("File is larger than the 20 MB limit");
     }
 
     @Test
