@@ -52,6 +52,7 @@ public class CommentService {
         comment.setIssue(issue);
         comment.setAuthor(userRepository.findById(req.getAuthorId())
                 .orElseThrow(() -> new RuntimeException("User not found: " + req.getAuthorId())));
+        TextLimits.check("Comment", req.getContent(), TextLimits.MAX_TEXT_CHARS);
         comment.setContent(req.getContent());
         comment.setParentId(resolveThreadRoot(issueId, req.getParentId()));
         comment.setReplyToId(req.getParentId());
@@ -68,6 +69,7 @@ public class CommentService {
                 .orElseThrow(() -> new RuntimeException("Comment not found: " + commentId));
         activeSpaceGuard.requireActive(comment.getIssue().getSpace());
         String oldContent = comment.getContent();
+        TextLimits.check("Comment", content, TextLimits.MAX_TEXT_CHARS);
         comment.setContent(content);
         Comment saved = commentRepository.save(comment);
         issueHistoryService.recordFieldChange(

@@ -101,6 +101,8 @@ public class IssueService {
         Issue issue = new Issue();
         issue.setIssueKey(issueKey);
         issue.setSpace(space);
+        TextLimits.check("Title", req.getTitle(), TextLimits.MAX_TITLE_CHARS);
+        TextLimits.check("Description", req.getDescription(), TextLimits.MAX_TEXT_CHARS);
         issue.setTitle(req.getTitle());
         issue.setDescription(req.getDescription());
         issue.setIssueType(req.getIssueType() != null ? req.getIssueType() : "task");
@@ -169,6 +171,8 @@ public class IssueService {
         String oldLabels = labelNames(issue);
         Integer oldIssueOrder = issue.getIssueOrder();
 
+        TextLimits.check("Title", req.getTitle(), TextLimits.MAX_TITLE_CHARS);
+        TextLimits.check("Description", req.getDescription(), TextLimits.MAX_TEXT_CHARS);
         if (req.getTitle() != null) issue.setTitle(req.getTitle());
         if (req.getDescription() != null) issue.setDescription(req.getDescription());
         if (req.getIssueType() != null) {
