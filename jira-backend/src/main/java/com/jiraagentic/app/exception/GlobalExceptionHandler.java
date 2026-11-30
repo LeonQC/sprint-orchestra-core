@@ -94,6 +94,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
+        // Spring's own request errors (unknown path 404, wrong method 405, missing parameter 400)
+        // already know their status. Without this they became 500 + an ERROR log, so every bot
+        // probing a made-up URL looked like an application bug and counted toward the 5xx alert.
+        if (ex instanceof org.springframework.web.ErrorResponse springError) {
+            int status = springError.getStatusCode().value();
+            return ResponseEntity.status(status).body(ErrorResponse.of(status, springError.getBody().getTitle()));
+        }
         // Spring sometimes wraps failures (e.g. transaction / servlet) so the
         // real message is on the cause chain — unwrap before returning a generic 500.
         Throwable t = ex;
