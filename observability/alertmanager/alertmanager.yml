@@ -6,6 +6,9 @@ global:
   smtp_from: alertmanager@sprint-orchestra.local
   smtp_require_tls: false
 
+templates:
+  - /etc/alertmanager/email.tmpl
+
 route:
   receiver: email
   group_by: [alertname, job]
@@ -13,6 +16,13 @@ route:
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
+  routes:
+    # Each broken document stays listed until it's fixed; a daily reminder is enough.
+    - matchers: [alertname="IngestionDocumentNeedsAttention"]
+      repeat_interval: 24h
+    # Already repaired by the time it fires, so a "resolved" email would say nothing new.
+    - matchers: [alertname="IngestionEventsLost"]
+      receiver: email-no-resolved
 
 receivers:
   - name: email
@@ -20,13 +30,18 @@ receivers:
       - to: oncall@example.com
         send_resolved: true
         headers:
-          Subject: '{{ if eq .Status "firing" }}[{{ .CommonLabels.severity | toUpper }}] {{ else }}[RESOLVED] {{ end }}{{ .CommonLabels.alertname }}'
-        # Plain text: summary and description only, not Alertmanager's default HTML table.
+          Subject: '{{ template "email.subject" . }}'
+        # Plain text (email.tmpl), not Alertmanager's default HTML table.
         html: ''
-        text: |-
-          {{ range .Alerts }}- {{ .Annotations.summary }}
-          {{ if .Annotations.description }}  {{ .Annotations.description }}
-          {{ end }}{{ end }}
+        text: '{{ template "email.text" . }}'
+  - name: email-no-resolved
+    email_configs:
+      - to: oncall@example.com
+        send_resolved: false
+        headers:
+          Subject: '{{ template "email.subject" . }}'
+        html: ''
+        text: '{{ template "email.text" . }}'
 
 # A critical alert already says the service is broken; don't also send the warning about the same job.
 inhibit_rules:

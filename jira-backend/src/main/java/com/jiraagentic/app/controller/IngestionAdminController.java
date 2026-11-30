@@ -5,7 +5,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -20,9 +19,8 @@ public class IngestionAdminController {
 
     private final IngestionReconciler reconciler;
 
-    /** {@code dryRun=true} lists what's missing without re-sending anything. */
     @PostMapping("/reconcile")
-    public IngestionReconciler.Result reconcile(@RequestParam(defaultValue = "false") boolean dryRun) {
-        return reconciler.run(dryRun);
+    public IngestionReconciler.Result reconcile() {
+        return reconciler.run();
     }
 }

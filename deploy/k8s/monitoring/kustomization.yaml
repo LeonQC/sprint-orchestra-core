@@ -20,7 +20,9 @@ configMapGenerator:
   - name: prometheus-rules
     files: [slo.yml=../../../observability/rules/slo.yml]
   - name: alertmanager-config
-    files: [alertmanager.yml=../../../observability/k8s/alertmanager.yml]
+    files:
+      - alertmanager.yml=../../../observability/k8s/alertmanager.yml
+      - email.tmpl=../../../observability/alertmanager/email.tmpl
   - name: grafana-datasources
     files: [prometheus.yml=../../../observability/grafana/provisioning/datasources/prometheus.yml]
   - name: grafana-dashboard-provider

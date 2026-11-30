@@ -78,6 +78,7 @@ async def lifespan(app: FastAPI):
         settings.jira_backend_url, settings.internal_service_token,
     )
     app.state.consumer = consumer
+    app.state.pipeline = pipeline
     app.state.reranker = reranker
     app.state.search_index = search_index
     app.state.vlm_retry_worker = vlm_retry_worker

@@ -25,7 +25,7 @@ from app.models import (
     IssueIngestionMessage,
     SprintIngestionMessage,
 )
-from app.observability import reset_request_id, set_request_id
+from app.observability import INGEST_MESSAGES_SKIPPED_TOTAL, reset_request_id, set_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,7 @@ class IngestionConsumer:
             event_type = payload.get("eventType", "")
         except (ValueError, AttributeError) as exc:
             self.stats.skipped_poison += 1
+            INGEST_MESSAGES_SKIPPED_TOTAL.labels("unparseable").inc()
             logger.warning("skipping unparseable message", extra={"error": str(exc), "offset": record.offset})
             return True
 
@@ -129,10 +130,12 @@ class IngestionConsumer:
                 self.stats.processed += 1
             else:
                 self.stats.skipped_poison += 1  # unknown event type
+                INGEST_MESSAGES_SKIPPED_TOTAL.labels("unknown_type").inc()
             return True
         except _POISON_ERRORS as exc:
             # Structural problem with the payload — retrying won't help. Skip so it doesn't wedge us.
             self.stats.skipped_poison += 1
+            INGEST_MESSAGES_SKIPPED_TOTAL.labels("malformed").inc()
             logger.warning("skipping malformed event", extra={"event_type": event_type, "error": str(exc)})
             return True
         except Exception as exc:  # noqa: BLE001 - transient (embedding API, DB down); rewind + retry

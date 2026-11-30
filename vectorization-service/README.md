@@ -71,6 +71,9 @@ re-embeds nothing.
 | GET | `/index/watermark` | Opaque freshness token per space (see below) |
 | GET | `/ingestion/health` | Per-state document counts and how many need attention |
 | POST | `/ingestion/unindexed` | `{source_type, source_ids}` → the ids with no status row and no chunks (lost Kafka events). Called by jira-backend's `IngestionReconciler` |
+| POST | `/ingestion/outdated` | `{source_type: "comment", sources: [{source_id, updated_at}]}` → the comments edited after their status row was last written (lost edit event). Also for the reconciler |
+| POST | `/ingestion/indexed-ids` | `{source_type, after_id, limit}` → one page of the ids ingestion holds (chunks or a live status row). For the reconciler's delete check |
+| POST | `/ingestion/remove` | `{source_type, source_ids}` → deletes them as a delete event would, and says what each was. For sources already deleted in jira-backend |
 | POST | `/ingestion/status` | Per-document status: state, stage, error, timings, attempts |
 
 All endpoints are internal; keep them on the private network.

@@ -4,6 +4,7 @@ import com.jiraagentic.app.dto.CommentDto;
 import com.jiraagentic.app.dto.CreateCommentRequest;
 import com.jiraagentic.app.entity.Comment;
 import com.jiraagentic.app.entity.Issue;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.event.CommentContentChangedEvent;
 import com.jiraagentic.app.event.CommentDeletedEvent;
 import com.jiraagentic.app.repository.CommentRepository;
@@ -19,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -87,9 +89,10 @@ public class CommentService {
 
     /** Sends this comment's ingestion event again; see {@link IssueService#resendContentEvent}. */
     @Transactional
-    public void resendContentEvent(Long commentId) {
-        commentRepository.findById(commentId)
-                .ifPresent(comment -> applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(comment)));
+    public Optional<SourceName> resendContentEvent(Long commentId) {
+        Optional<Comment> comment = commentRepository.findById(commentId);
+        comment.ifPresent(c -> applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(c)));
+        return comment.map(SourceName::of);
     }
 
     @Transactional

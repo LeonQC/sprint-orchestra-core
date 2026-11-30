@@ -1,19 +1,26 @@
 """Keeps the ingestion gauges in app/observability.py current, so Prometheus can alert on them.
 
-The stuck count needs a database query, which can't run inside a Prometheus scrape, so a small loop
-refreshes it once a minute instead.
+Which documents need attention takes a database query, which can't run inside a Prometheus scrape,
+so a small loop refreshes it once a minute instead.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 
-from app.observability import INGEST_CONSUMER_RUNNING, INGEST_DOCUMENTS_STUCK
+from app.observability import (
+    INGEST_CONSUMER_RUNNING,
+    INGEST_DOCUMENT_NEEDS_ATTENTION,
+    INGEST_DOCUMENTS_NEED_ATTENTION_TOTAL,
+)
 
 logger = logging.getLogger(__name__)
 
 # Same threshold as GET /ingestion/health.
 STUCK_AFTER_SECONDS = 600
+# Newest first. Normally a handful; the cap protects Prometheus during a big outage, when the full
+# list is in POST /ingestion/status anyway.
+MAX_LISTED = 50
 
 
 class IngestionHealthMonitor:
@@ -38,12 +45,27 @@ class IngestionHealthMonitor:
 
     async def refresh(self) -> None:
         try:
+            failed = await self._store.query_ingestion_status(states=["failed"], limit=MAX_LISTED)
             stuck = await self._store.query_ingestion_status(
-                stale_after_seconds=STUCK_AFTER_SECONDS, limit=0,
+                stale_after_seconds=STUCK_AFTER_SECONDS, limit=MAX_LISTED,
             )
-            INGEST_DOCUMENTS_STUCK.set(stuck.total_count)
-        except Exception:  # noqa: BLE001 - a missed refresh just leaves the last value
-            logger.warning("could not count stuck documents", exc_info=True)
+        except Exception:  # noqa: BLE001 - a missed refresh just leaves the last list
+            logger.warning("could not list documents that need attention", exc_info=True)
+            return
+        INGEST_DOCUMENTS_NEED_ATTENTION_TOTAL.set(failed.total_count + stuck.total_count)
+        # Rebuild the whole list: a document that was fixed drops out, and its alert resolves.
+        INGEST_DOCUMENT_NEEDS_ATTENTION.clear()
+        for problem, rows in (("failed", failed.rows), ("stuck", stuck.rows)):
+            for row in rows:
+                INGEST_DOCUMENT_NEEDS_ATTENTION.labels(
+                    problem=problem,
+                    source_type=row.source_type,
+                    source_id=str(row.source_id),
+                    issue_key=row.issue_key or "",
+                    name=(row.source_label or "")[:80],
+                    stage=row.stage or "",
+                    error=row.error_type or "",
+                ).set(1)
 
     async def _run(self) -> None:
         while True:

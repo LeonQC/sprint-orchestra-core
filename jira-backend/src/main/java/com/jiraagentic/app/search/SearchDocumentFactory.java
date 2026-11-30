@@ -71,7 +71,7 @@ public class SearchDocumentFactory {
      * <p>Replaces tags with a space rather than deleting them so "&lt;li&gt;a&lt;/li&gt;&lt;li&gt;b&lt;/li&gt;"
      * does not become the single token "ab".
      */
-    static String stripHtml(String value) {
+    public static String stripHtml(String value) {
         if (value == null) {
             return "";
         }

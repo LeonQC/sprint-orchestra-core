@@ -200,30 +200,63 @@ it. These alerts make that visible.
 
 | Alert | Fires when | What to do |
 |---|---|---|
-| `IngestionDocumentsFailing` | `ingest_documents_failed_total` rose in the last 15 min (e.g. a corrupt PDF) | See which ones and why on vectorization-service's `/ingestion/` page |
-| `IngestionDocumentsStuck` | `ingest_documents_stuck` > 0 for 10 min: a worker died mid-document | `POST /ingestion/status {"stale_after_seconds":600}`, then re-upload or re-save |
+| `IngestionDocumentNeedsAttention` | A document's ingestion failed (e.g. a corrupt PDF) or is stuck (a worker died mid-document). One alert per document: `ingest_document_needs_attention{issue_key, source_type, source_id, name, stage, error}`, at most 50 | Re-upload the file or re-save the issue/comment. Error details: `POST /ingestion/status {"states":["failed"]}` |
 | `IngestionConsumerDown` (critical) | `ingest_consumer_running` = 0 for 5 min: the Kafka consumer crashed while HTTP kept serving | Restart vectorization-service (on AWS the liveness probe `/healthz/live` does it) |
-| `IngestionEventsLost` | jira-backend's reconciler re-sent items whose Kafka event never arrived (`ingestion_reconcile_resent_total`) | Already repaired; look for Kafka publish failures in the jira-backend log |
+| `IngestionEventsNotPublished` | jira-backend's ingestion outbox has events waiting over 5 min to go to Kafka (`ingestion_outbox_oldest_unsent_age_seconds`): Kafka is down | Fix Kafka. Nothing is lost; the events go out in order once it's back, and the "resolved" email confirms it |
+| `IngestionOutboxDeadLetters` | An event Kafka will never take (over 1 MB, unserializable) was set aside so the rest keep flowing (`ingestion_outbox_dead`) | `SELECT id, message_key, last_error FROM ingestion_outbox WHERE dead_at IS NOT NULL`; fix the cause, delete the row |
+| `IngestionMessagesSkipped` | vectorization-service skipped Kafka messages it couldn't read (`ingest_messages_skipped_total{reason}`) | Usually a message-format mismatch after a deploy; see "skipping" in its log |
+| `IngestionEventsLost` | jira-backend's reconciler repaired an item whose Kafka event was lost (re-sent it, or removed it from the index because it was deleted in jira). One alert per item for an hour: `ingestion_reconcile_repaired_item{space, issue, type, name, reason}` | Already repaired (no "resolved" email); look for Kafka publish failures in the jira-backend log |
 | `IngestionReconcileNotRunning` | the reconciler hasn't finished in 26 hours | Check the jira-backend log for `Ingestion reconcile failed` |
 
-The reconciler (`IngestionReconciler` in jira-backend) runs 10 minutes after startup and then daily. It
-asks vectorization-service (`POST /ingestion/unindexed`) which issues, comments and attachments have
-neither a status row nor chunks, and publishes their event again. Run it by hand, or see what it would
-do first:
+Events can't be lost on the way to Kafka: jira-backend writes each one to the `ingestion_outbox`
+table in the same transaction as the change (a transactional outbox), and `IngestionOutboxRelay` sends
+them to Kafka in order, marking each one sent only once Kafka has it. While Kafka is down they wait
+there; the reconciler below is the safety net for anything that still goes wrong further on.
+
+The reconciler (`IngestionReconciler` in jira-backend) runs 10 minutes after startup and then daily,
+and publishes the event again for two kinds of item (`reason` on the metric):
+
+- `never_arrived`: issues, comments and attachments with neither a status row nor chunks
+  (`POST /ingestion/unindexed`).
+- `edit_lost`: comments edited after ingestion last handled them, i.e. the comment's `updated_at` is
+  newer than its status row's (`POST /ingestion/outdated`). Comments only: an issue's `updated_at`
+  also moves on a status change, which publishes nothing, so for issues a lost edit can't be told
+  apart from a status change.
+- `delete_lost`: what the index still holds (`POST /ingestion/indexed-ids`, paged) but jira-backend no
+  longer has. vectorization-service deletes it (`POST /ingestion/remove`), the same way a delete event
+  would, so Ask AI stops answering from deleted content.
+
+Items created or edited in the last 15 minutes are skipped (their event may still be in Kafka), and
+at most 500 are re-sent and 500 removed per run (the removal cap also stops a wrong read of the
+database from wiping the index). To run it now instead of waiting:
 
 ```bash
-curl -X POST "localhost:8081/internal/ingestion/reconcile?dryRun=true" -H "X-Internal-Token: $INTERNAL_SERVICE_TOKEN"
+curl -X POST localhost:8081/internal/ingestion/reconcile -H "X-Internal-Token: $INTERNAL_SERVICE_TOKEN"
 ```
-
-It catches items that never arrived, not lost edits: an issue publishes only when its title,
-description or parent change, so `updated_at` can't tell a lost edit from a status change.
 
 ### Getting alerts by email (Alertmanager)
 
 Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) emails
-it, groups alerts from the same incident into one message, repeats it every 4 hours while it keeps
-firing, sends a "resolved" message when it stops, and drops a warning when a critical alert for the
-same job is already firing.
+it: one email per alert name, repeated every 4 hours while it keeps firing (daily for
+`IngestionDocumentNeedsAttention`), a "resolved" email when it stops, and no warning when a critical
+alert for the same job is already firing. The text is `alertmanager/email.tmpl`, shared with AWS.
+
+Alerts that name one item each list them one per line, so an email reads like:
+
+```
+[WARNING] IngestionDocumentNeedsAttention (1 active, 1 resolved)
+Active (1):
+- DVQNOISEDL-2 · NIST.AI.100-2e2025.pdf · failed at chunk (ValueError)
+Resolved (1):
+- ST3-10 · broken-test.pdf · failed at parse (RuntimeError)
+```
+
+Items are named the way a person finds them, not by database id: a file by its name, an issue by its
+title, a comment by author, day and first words (`comment by Alice (Nov 1): "Checked again…"`).
+At most 50 are listed; the email then says how many there are in total.
+
+"Resolved" there means that document was fixed (re-uploaded, retried successfully or deleted), not just
+that a while passed without new failures.
 
 Locally the email goes to `oncall@example.com` through Mailpit, a fake mail server that keeps every
 message instead of delivering it: read them at http://localhost:8025. Nothing leaves the laptop.

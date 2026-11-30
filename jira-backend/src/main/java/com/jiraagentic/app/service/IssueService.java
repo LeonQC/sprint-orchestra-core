@@ -4,6 +4,7 @@ import com.jiraagentic.app.dto.CommentDto;
 import com.jiraagentic.app.dto.CreateIssueRequest;
 import com.jiraagentic.app.dto.IssueDto;
 import com.jiraagentic.app.dto.UpdateIssueRequest;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.entity.Issue;
 import com.jiraagentic.app.entity.Label;
 import com.jiraagentic.app.entity.Space;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -278,8 +280,10 @@ public class IssueService {
      * exactly like a normal edit.
      */
     @Transactional
-    public void resendContentEvent(Long issueId) {
-        issueRepository.findById(issueId).ifPresent(this::publishIssueContentChanged);
+    public Optional<SourceName> resendContentEvent(Long issueId) {
+        Optional<Issue> issue = issueRepository.findById(issueId);
+        issue.ifPresent(this::publishIssueContentChanged);
+        return issue.map(SourceName::of);
     }
 
     private void publishIssueContentChanged(Issue issue) {

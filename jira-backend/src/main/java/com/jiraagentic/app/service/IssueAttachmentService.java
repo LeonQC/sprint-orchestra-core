@@ -3,6 +3,7 @@ package com.jiraagentic.app.service;
 import com.jiraagentic.app.dto.IssueAttachmentDto;
 import com.jiraagentic.app.entity.Issue;
 import com.jiraagentic.app.entity.IssueAttachment;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.repository.IssueAttachmentRepository;
 import com.jiraagentic.app.repository.IssueRepository;
 import com.jiraagentic.app.event.AttachmentDeletedEvent;
@@ -32,6 +33,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -109,9 +111,10 @@ public class IssueAttachmentService {
 
     /** Sends this attachment's ingestion event again; see {@link IssueService#resendContentEvent}. */
     @Transactional
-    public void resendUploadedEvent(Long attachmentId) {
-        issueAttachmentRepository.findById(attachmentId)
-                .ifPresent(attachment -> applicationEventPublisher.publishEvent(uploadedEvent(attachment)));
+    public Optional<SourceName> resendUploadedEvent(Long attachmentId) {
+        Optional<IssueAttachment> attachment = issueAttachmentRepository.findById(attachmentId);
+        attachment.ifPresent(a -> applicationEventPublisher.publishEvent(uploadedEvent(a)));
+        return attachment.map(SourceName::of);
     }
 
     private AttachmentUploadedEvent uploadedEvent(IssueAttachment attachment) {

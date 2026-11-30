@@ -18,6 +18,10 @@ public interface IssueRepository extends JpaRepository<Issue, Long> {
     @Query("SELECT x.id FROM Issue x WHERE x.createdAt < :before ORDER BY x.id")
     List<Long> findIdsCreatedBefore(@Param("before") Instant before);
 
+    // For IngestionReconciler: which of these ids still exist (the rest were deleted here).
+    @Query("SELECT x.id FROM Issue x WHERE x.id IN :ids")
+    List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
+
     List<Issue> findBySpaceIdOrderByIssueOrderAsc(Long spaceId);
 
     List<Issue> findByParentId(Long parentId);

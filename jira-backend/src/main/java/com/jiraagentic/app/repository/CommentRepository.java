@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 public interface CommentRepository extends JpaRepository<Comment, Long> {
@@ -16,6 +17,20 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     // For IngestionReconciler: ids only, oldest first, so a large table never loads its rows.
     @Query("SELECT x.id FROM Comment x WHERE x.createdAt < :before ORDER BY x.id")
     List<Long> findIdsCreatedBefore(@Param("before") Instant before);
+
+    // For IngestionReconciler: which of these ids still exist (the rest were deleted here).
+    @Query("SELECT x.id FROM Comment x WHERE x.id IN :ids")
+    List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
+
+    // For IngestionReconciler's lost-edit check: a comment's updated_at moves only when its text changes.
+    interface IdAndUpdatedAt {
+        Long getId();
+
+        Instant getUpdatedAt();
+    }
+
+    @Query("SELECT c.id AS id, c.updatedAt AS updatedAt FROM Comment c WHERE c.updatedAt < :before ORDER BY c.id")
+    List<IdAndUpdatedAt> findEditTimesBefore(@Param("before") Instant before);
 
     List<Comment> findByParentIdOrderByCreatedAtAsc(Long parentId);
 

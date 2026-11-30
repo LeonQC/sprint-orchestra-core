@@ -1,0 +1,21 @@
+{{/* Shared by alertmanager.yml (local, Mailpit) and k8s/alertmanager.yml (AWS, SNS).
+     One email per alert name. Alerts that name one item each (a document, a re-sent comment) are
+     listed one per line; when some are fixed, the next email lists them under "Resolved". */}}
+
+{{ define "email.subject" -}}
+[{{ if .Alerts.Firing }}{{ .CommonLabels.severity | toUpper }}{{ else }}RESOLVED{{ end }}] {{ .CommonLabels.alertname }}
+{{- if .Alerts.Firing }} ({{ len .Alerts.Firing }} active{{ if .Alerts.Resolved }}, {{ len .Alerts.Resolved }} resolved{{ end }}){{ end }}
+{{- end }}
+
+{{ define "email.text" -}}
+{{ if .Alerts.Firing }}Active ({{ len .Alerts.Firing }}):
+{{ range .Alerts.Firing }}- {{ .Annotations.summary }}
+{{ end }}{{ end }}
+{{- if .Alerts.Resolved }}{{ if .Alerts.Firing }}
+{{ end }}Resolved ({{ len .Alerts.Resolved }}):
+{{ range .Alerts.Resolved }}- {{ .Annotations.summary }}
+{{ end }}{{ end }}
+{{- with index .Alerts 0 }}{{ if .Annotations.description }}
+{{ .Annotations.description }}
+{{ end }}{{ end }}
+{{- end }}

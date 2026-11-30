@@ -399,3 +399,15 @@ async def test_genuinely_empty_attachment_still_records_empty_not_failed():
         pipeline_module.parse_attachment_sections = docling_parser.parse_attachment_sections
 
     assert store.final()["state"] == State.EMPTY
+
+
+async def test_remove_source_deletes_like_the_delete_events_and_records_deleted():
+    store = RecordingStore()
+    pipeline = _pipeline(store)
+
+    removed_issue = await pipeline.remove_source("issue", 5, {"issue_key": "ATC-5"})
+    removed_comment = await pipeline.remove_source("comment", 9, {})
+
+    assert (removed_issue, removed_comment) == (3, 1)  # RecordingStore: delete_issue -> 3, delete_source -> 1
+    assert [w["state"] for w in store.writes] == [State.DELETED, State.DELETED]
+    assert store.writes[0]["issue_key"] == "ATC-5"

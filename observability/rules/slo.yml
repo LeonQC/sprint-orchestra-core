@@ -232,27 +232,20 @@ groups:
   # Ingestion: problems that otherwise only show up as Ask AI quietly not knowing something.
   - name: ingestion
     rules:
-      - alert: IngestionDocumentsFailing
-        # One count per failed attempt (vectorization-service app/ingest/status.py). A corrupt file
-        # counts once; an outage (embedding API down) counts on every retry until it recovers.
-        expr: sum by (source_type, stage) (increase(ingest_documents_failed_total[15m])) > 0
+      - alert: IngestionDocumentNeedsAttention
+        # One alert per document whose ingestion failed (a corrupt PDF) or is stuck (a worker died
+        # mid-document), named in its labels (vectorization-service app/ingest/health_monitor.py, at
+        # most 50). So the email lists each one, and a later email lists each one that was fixed
+        # (re-uploaded, re-saved, retried successfully, or deleted). max_over_time: during an outage
+        # a document retried every few seconds flips between failed and in_progress; this keeps it
+        # listed instead of sending a fixed/broken email on every flip.
+        expr: max_over_time(ingest_document_needs_attention[10m]) == 1
         labels:
           severity: warning
           slo: ingestion
         annotations:
-          summary: "{{ $value | printf \"%.0f\" }} {{ $labels.source_type }} ingestion attempts failed at {{ $labels.stage }} in the last 15 minutes"
-          description: "Ask AI can't use these until they're fixed. See which ones and why: vectorization-service /ingestion/ (or POST /ingestion/status {\"states\":[\"failed\"]})."
-
-      - alert: IngestionDocumentsStuck
-        # in_progress with no update for 10+ minutes: a worker died mid-document.
-        expr: max(ingest_documents_stuck) > 0
-        for: 10m
-        labels:
-          severity: warning
-          slo: ingestion
-        annotations:
-          summary: "{{ $value | printf \"%.0f\" }} documents have been stuck mid-ingestion for over 10 minutes"
-          description: "Find them with POST /ingestion/status {\"stale_after_seconds\":600} on vectorization-service, then re-upload or re-save them."
+          summary: '{{ $labels.issue_key }} · {{ $labels.name }} · {{ $labels.problem }}{{ if $labels.stage }} at {{ $labels.stage }}{{ end }}{{ if $labels.error }} ({{ $labels.error }}){{ end }}'
+          description: '{{ with query "max(ingest_documents_need_attention_total)" }}{{ with first . }}{{ if gt .Value 50.0 }}Only the newest 50 of {{ .Value | printf "%.0f" }} are listed. {{ end }}{{ end }}{{ end }}Ask AI can''t use these until they''re fixed: re-upload the file, or re-save the issue or comment. All of them, with error messages: POST /ingestion/status {"states":["failed"]} on vectorization-service.'
 
       - alert: IngestionConsumerDown
         # The Kafka consumer loop crashed while the HTTP side kept serving, so ServiceDown stays
@@ -266,17 +259,55 @@ groups:
           summary: "vectorization-service's Kafka consumer is not running: nothing new reaches Ask AI"
           description: "Check the vectorization-service log for 'consumer loop crashed', then restart the service."
 
-      - alert: IngestionEventsLost
-        # jira-backend's IngestionReconciler found items whose Kafka event never arrived and re-sent
-        # them. Already repaired; this says events were being lost (Kafka outage, crash after commit).
-        # (increase() extrapolates, so values print as 1.05; the summaries round them.)
-        expr: sum by (type) (increase(ingestion_reconcile_resent_total[1h])) > 0
+      - alert: IngestionEventsNotPublished
+        # jira-backend writes every ingestion event to its outbox table in the same transaction as the
+        # change, and a relay sends them to Kafka. Events waiting over 5 minutes mean Kafka (or the
+        # path to it) is down. Nothing is lost: they go out by themselves once Kafka is back, and the
+        # "resolved" email is the confirmation that they did.
+        expr: max(ingestion_outbox_oldest_unsent_age_seconds) > 300
         labels:
           severity: warning
           slo: ingestion
         annotations:
-          summary: "{{ $value | printf \"%.0f\" }} {{ $labels.type }}s never reached Ask AI and were re-sent"
-          description: "They're being indexed now. Look for Kafka publish failures in the jira-backend log around the time they were created."
+          summary: '{{ with query "max(ingestion_outbox_unsent)" }}{{ with first . }}{{ .Value | printf "%.0f" }}{{ end }}{{ end }} ingestion events have been waiting over {{ $value | humanizeDuration }} to be sent to Kafka'
+          description: "New and changed issues, comments and files won't reach Ask AI until Kafka is reachable again; they are kept and will be sent in order. Check the Kafka broker and the jira-backend log for 'Ingestion outbox relay'."
+
+      - alert: IngestionOutboxDeadLetters
+        # An event Kafka will never take (over its 1 MB message limit, or unserializable) was set aside
+        # so it doesn't block the events behind it. Retrying can't help; someone has to look.
+        expr: max(ingestion_outbox_dead) > 0
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} ingestion events can never be sent to Kafka and were set aside'
+          description: "Each one, with its error: SELECT id, message_key, last_error FROM ingestion_outbox WHERE dead_at IS NOT NULL. Fix the cause (e.g. a description over 1 MB), then delete the row; the daily reconciler re-sends the item."
+
+      - alert: IngestionMessagesSkipped
+        # vectorization-service's consumer skipped Kafka messages it couldn't read (not JSON, missing
+        # fields, unknown event type). It skips rather than retrying forever and blocking the queue,
+        # and writes no status row for them, so this is the only place they show.
+        expr: sum by (reason) (increase(ingest_messages_skipped_total[15m])) > 0
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} ingestion messages were skipped because they could not be read ({{ $labels.reason }})'
+          description: "Usually a message-format mismatch between jira-backend and vectorization-service after a deploy. See 'skipping' in the vectorization-service log. The daily reconciler re-sends the items, but they'll be skipped again until the format is fixed."
+
+      - alert: IngestionEventsLost
+        # jira-backend's IngestionReconciler found the index out of step with jira-backend because a
+        # Kafka event was lost, and repaired it: re-sent an item ingestion never got (never_arrived)
+        # or a comment edit it missed (edit_lost), or deleted from the index something already
+        # deleted in jira-backend (delete_lost). One alert per item, listed for an hour, labelled
+        # with its space, issue and name. Already repaired, so Alertmanager sends no "resolved".
+        expr: ingestion_reconcile_repaired_item == 1
+        labels:
+          severity: warning
+          slo: ingestion
+        annotations:
+          summary: '{{ $labels.space }} / {{ $labels.issue }} · {{ $labels.name }} · {{ if eq $labels.reason "edit_lost" }}its last edit had not reached Ask AI (re-sent){{ else if eq $labels.reason "delete_lost" }}was deleted, but Ask AI still had it (removed){{ else }}had never reached Ask AI (re-sent){{ end }}'
+          description: "Already repaired. Look for Kafka publish failures in the jira-backend log around the time these were created, edited or deleted."
 
       - alert: IngestionReconcileNotRunning
         # 0 means it hasn't finished once since startup, which is normal for its first 10 minutes.
