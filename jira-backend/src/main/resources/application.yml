@@ -163,7 +163,7 @@ app:
     # Kept for fallback when storage=local.
     dir: ${user.home}/.jira-agentic-ai/attachments
     s3:
-      # Local MinIO. On AWS set the endpoint and both keys to empty (real S3 + the ECS task role).
+      # Local MinIO. On AWS set the endpoint and both keys to empty (real S3 + the pod's IRSA role).
       endpoint: ${APP_ATTACHMENTS_S3_ENDPOINT:http://localhost:9000}
       region: ${APP_ATTACHMENTS_S3_REGION:us-east-1}
       bucket: ${APP_ATTACHMENTS_S3_BUCKET:jira-attachments}

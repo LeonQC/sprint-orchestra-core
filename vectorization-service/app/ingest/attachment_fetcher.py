@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def _s3_client(endpoint: str, access_key: str, secret_key: str, region: str):
-    """Blank endpoint and keys (on AWS) mean real S3 with the ECS task role; no stored key."""
+    """Blank endpoint and keys (on AWS) mean real S3 with the pod's IRSA role; no stored key."""
     import boto3
 
     credentials = (

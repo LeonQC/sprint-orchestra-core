@@ -164,6 +164,8 @@ services:
       PHOENIX_COLLECTOR_ENDPOINT: ${PHOENIX_COLLECTOR_ENDPOINT:-http://host.docker.internal:4317}
       PHOENIX_PROJECT_NAME: ${PHOENIX_PROJECT_NAME:-litellm-gateway}
       OTEL_SERVICE_NAME: litellm-gateway
+      # Response cache host (config.yaml cache_params); on AWS it's the ElastiCache endpoint.
+      REDIS_HOST: redis
     volumes:
       - ./litellm-gateway/config.yaml:/app/config.yaml:ro
     command: ["--config", "/app/config.yaml", "--port", "4000"]

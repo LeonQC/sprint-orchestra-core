@@ -125,7 +125,7 @@ class Settings(BaseSettings):
     rerank_score_threshold: float | None = None
 
     # --- Object storage (attachment binaries; MinIO locally) ---
-    # On AWS set the endpoint and both keys to empty: real S3 with the ECS task role.
+    # On AWS set the endpoint and both keys to empty: real S3 with the pod's IRSA role.
     s3_endpoint: str = "http://localhost:9000"
     s3_access_key: str = "minioadmin"
     s3_secret_key: str = "minioadmin"

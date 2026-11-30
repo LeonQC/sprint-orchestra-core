@@ -68,6 +68,14 @@ _VECTOR_KEY_PREFIX = f"aicache:{_CACHE_VERSION}:vec:"
 _ALLOWED_EXECUTION_MODES = frozenset({"single", "multi"})
 
 
+def _is_missing_index_error(exc: Exception) -> bool:
+    # Redis Stack says "<idx>: no such index"; Valkey says "Index with name '<idx>' not found".
+    msg = str(exc).lower()
+    if "no such index" in msg or "unknown index" in msg:
+        return True
+    return "index with name" in msg and "not found" in msg
+
+
 def _execution_mode(mode: str | None) -> str:
     value = (mode or "single").strip().lower()
     if value not in _ALLOWED_EXECUTION_MODES:
@@ -219,7 +227,7 @@ class RedisSemanticCache:
                 f"@execution_mode:{{{mode}}})"
                 "=>[KNN 1 @embedding $vec AS score]"
             )
-            .sort_by("score")
+            # No sort_by: KNN 1 returns a single doc, and Valkey (ElastiCache) rejects SORTBY.
             .return_fields("response", "score", "question")
             .dialect(2)
         )
@@ -230,7 +238,7 @@ class RedisSemanticCache:
         except Exception as exc:  # noqa: BLE001
             # FLUSHDB, a restart without persistence, or eviction can drop the index while the service
             # runs, making every semantic lookup miss. Recreate it and retry once.
-            if "no such index" not in str(exc).lower() and "unknown index" not in str(exc).lower():
+            if not _is_missing_index_error(exc):
                 raise
             logger.warning("semantic cache index missing; recreating", extra={"index": _INDEX_NAME})
             await self.ensure_index()

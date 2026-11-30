@@ -19,7 +19,7 @@ public class S3StorageConfig {
 
     /**
      * Defaults point at local MinIO. On AWS, set the endpoint and keys to empty: the client then uses
-     * real S3 and the ECS task role, so no access key is stored anywhere.
+     * real S3 and the pod's IRSA role (needs the awssdk sts module), so no access key is stored anywhere.
      */
     @Bean
     public S3Client s3Client(
