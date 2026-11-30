@@ -85,3 +85,6 @@ ai-service/eval/results/
 *.tfstate.*
 # Account-specific values; terraform.tfvars.example shows the shape.
 terraform.tfvars
+
+# Local Codex MCP config: holds a personal login token
+.codex/
