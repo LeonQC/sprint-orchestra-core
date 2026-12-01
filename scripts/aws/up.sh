@@ -3,7 +3,7 @@
 # The app itself comes after, from .github/workflows/deploy.yml or `scripts/aws/apply_app.sh <sha>`.
 #
 # Needs API_DOMAIN (api.<domain>) and FRONTEND_ORIGIN (https://app.<domain>).
-# Runs the same from your laptop (after `aws sso login`) and from .github/workflows/infra.yml.
+# Runs the same from your laptop (after `aws login`) and from .github/workflows/infra.yml.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/aws/common.sh

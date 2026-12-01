@@ -1,5 +1,5 @@
-# Kafka and ZooKeeper as pods, the same images and settings as docker-compose.yml (MSK isn't on the
-# AWS Free plan). Topics live on the pod's temporary disk and start empty each session: the consumer
+# Kafka and ZooKeeper as pods, the same images and settings as docker-compose.yml (cheaper than MSK
+# for one broker). Topics live on the pod's temporary disk and start empty each session: the consumer
 # upserts by key, and a lost event can be rebuilt with a reindex from Postgres.
 #
 # enableServiceLinks: false, because Kubernetes would otherwise add env vars like KAFKA_PORT for the

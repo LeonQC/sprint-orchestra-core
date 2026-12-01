@@ -20,15 +20,26 @@ and the rest of its setup, is in [sprint-orchestra-studio's docs/DEPLOYMENT.md](
 | `deploy/k8s/aws/` | The app: services, Kafka, LiteLLM, ExternalSecrets, HPAs, Ingress | Every deploy |
 | `deploy/k8s/monitoring/` | Prometheus (+ Alertmanager sidecar that emails alerts via SNS), Grafana, Phoenix, redis-exporter | `up` |
 | `scripts/aws/` | `up`, `down`, `pause`, `resume`, `apply_app`, `dns`, ... | |
-| `.github/workflows/` | `infra.yml` (button: up/pause/resume/down), `deploy.yml` (after CI) | |
+| `.github/workflows/` | `infra.yml` (button: up/pause/resume/down), `deploy.yml` (after CI), `still-running.yml` (fails every night while an environment exists, so GitHub emails you) | |
 
 Each stack has its own state file in the bucket (`base/terraform.tfstate`,
 `runtime/terraform.tfstate`), so destroying the runtime stack never touches the base stack.
 
 ## First time (once per AWS account)
 
-Laptop tools: `brew install awscli kubectl helm terraform jq gettext`. Log in with
-`aws sso login` (profile set up as in the guide, "Before you start").
+Laptop tools: `brew install awscli kubectl helm jq gettext hashicorp/tap/terraform` (Terraform
+from HashiCorp's own tap: Homebrew's `terraform` stopped at 1.5.7, and these stacks need 1.10+).
+AWS CLI 2.32 or newer, for `aws login`.
+
+Your own login is an IAM user with console access and MFA. (Not IAM Identity Center: it needs AWS
+Organizations, which this single-account setup doesn't use.) The CLI uses that console sign-in
+through `aws login` (short-lived keys, no access key stored on the laptop):
+
+```bash
+aws login --profile orchestra      # opens the browser; sign in as the IAM user
+export AWS_PROFILE=orchestra       # put this in ~/.zshrc
+aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
+```
 
 1. **State bucket:** `scripts/aws/bootstrap_state.sh`
 2. **Base stack.** Inputs from the laptop, outputs to GitHub: it creates the roles GitHub signs in
@@ -96,7 +107,7 @@ Laptop tools: `brew install awscli kubectl helm terraform jq gettext`. Log in wi
    |---|---|---|---|
    | `AWS_DEPLOY_ROLE_ARN` | Variable | `arn:aws:iam::<account>:role/github-deploy` | `terraform -chdir=infra/base output github_deploy_role_arn` (step 2) |
    | `AWS_INFRA_ROLE_ARN` | Variable | `arn:aws:iam::<account>:role/github-infra` | `terraform -chdir=infra/base output github_infra_role_arn` |
-   | `AWS_ADMIN_PRINCIPAL_ARN` | Variable | your SSO role, so your own kubectl works | `aws iam get-role --role-name "$(aws sts get-caller-identity --query Arn --output text \| cut -d/ -f2)" --query Role.Arn --output text` |
+   | `AWS_ADMIN_PRINCIPAL_ARN` | Variable | your IAM user, so your own kubectl works | `aws sts get-caller-identity --query Arn --output text` (`arn:aws:iam::<account>:user/<you>`) |
    | `API_DOMAIN` | Variable | `api.<your domain>`, e.g. `api.orchestra-demo.dev` | the domain bought on Cloudflare |
    | `FRONTEND_ORIGIN` | Variable | `https://app.<domain>` | The frontend's address (studio repo, `docs/DEPLOYMENT.md`); exact, no trailing slash |
    | `CLOUDFLARE_ZONE_ID` | Variable | 32 hex characters | Cloudflare -> your domain -> Overview, right column |

@@ -1,10 +1,8 @@
 # Copy to terraform.tfvars (gitignored) and fill in. In GitHub Actions the same values come from
 # repository variables (TF_VAR_...), see .github/workflows/infra.yml.
 
-# `aws sts get-caller-identity` shows ...:assumed-role/AWSReservedSSO_AdministratorAccess_<id>/<you>.
-# Use the role ARN with its path (EKS access entries accept a path):
-# arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_<id>
-admin_principal_arn = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_abc123"
+# Your IAM user, as `aws sts get-caller-identity --query Arn --output text` prints it after `aws login`.
+admin_principal_arn = "arn:aws:iam::123456789012:user/your-name"
 
 # From `terraform -chdir=infra/base output`.
 github_infra_role_arn  = "arn:aws:iam::123456789012:role/github-infra"

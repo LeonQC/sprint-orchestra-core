@@ -38,7 +38,7 @@ variable "eks_version" {
 
 variable "admin_principal_arn" {
   type        = string
-  description = "Your IAM Identity Center role, so your kubectl works (infra/README.md, step 1)."
+  description = "Your IAM user (arn:aws:iam::<account>:user/<you>), so your kubectl works (infra/README.md)."
 }
 
 variable "github_infra_role_arn" {

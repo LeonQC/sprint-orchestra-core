@@ -44,11 +44,35 @@ resource "aws_budgets_budget" "monthly" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  # A budget subtracts credits by default: while credits cover the bill it would stay at $0 and never
+  # alert. Count the cost before credits, so the alerts follow actual usage.
+  cost_types {
+    include_credit = false
+  }
+
+  # Early warning: about what one forgotten night of a running environment costs.
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 20
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.budget_email]
+  }
+
   notification {
     comparison_operator        = "GREATER_THAN"
     threshold                  = 50
     threshold_type             = "PERCENTAGE"
     notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.budget_email]
+  }
+
+  # AWS needs about 5 weeks of history before it forecasts, so this one stays quiet at first.
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
     subscriber_email_addresses = [var.budget_email]
   }
 
