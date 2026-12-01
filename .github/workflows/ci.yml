@@ -123,7 +123,8 @@ jobs:
   jira-backend:
     runs-on: ubuntu-latest
     # Same credentials as application.yml's local defaults, so no profile is needed. Flyway migrates
-    # the empty database on startup, which also checks that V1..V36 apply cleanly to a fresh database.
+    # the empty database on startup, which also checks that every migration applies cleanly to a
+    # fresh database.
     services:
       postgres:
         image: postgres:16
@@ -148,6 +149,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # SearchServiceIT runs global search against a real OpenSearch. Same image as docker-compose.yml.
+      opensearch:
+        image: opensearchproject/opensearch:2.19.6
+        env:
+          discovery.type: single-node
+          DISABLE_SECURITY_PLUGIN: "true"
+          DISABLE_INSTALL_DEMO_CONFIG: "true"
+          OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd "curl -fsS http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
