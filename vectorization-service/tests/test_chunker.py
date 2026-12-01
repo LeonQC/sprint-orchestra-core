@@ -426,3 +426,15 @@ def test_paper_style_section_numbers_are_siblings_not_subsections():
     )
     deep = next(c for c in chunk_pages([(1, page)], 120, 20) if "data100" in c.text)
     assert deep.text.startswith("Paper title > 3 Dataset")
+
+
+def test_text_that_spells_a_special_token_is_chunked_as_ordinary_text():
+    # Found live: an AI-security paper mentioning "<|endoftext|>" failed with tiktoken's ValueError,
+    # so the whole PDF never reached Ask AI.
+    text = "Models stop at <|endoftext|> by default. " * 400
+
+    chunks = chunk_text(text, chunk_size=200, overlap=20)
+
+    assert len(chunks) > 1
+    assert "<|endoftext|>" in chunks[0]
+    assert count_tokens("<|endoftext|>") > 1  # ordinary text, not the single special token

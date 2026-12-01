@@ -1,0 +1,62 @@
+name: infra
+
+# Creates, pauses, resumes or destroys the AWS environment when you press the button
+# (Actions -> infra -> Run workflow). Runs scripts/aws/<action>.sh; `up` then deploys this branch.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [up, pause, resume, down]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  infra:
+    runs-on: ubuntu-latest
+    # Needs your approval (repository settings), and is the only way to get the github-infra role.
+    environment: aws-infra
+    timeout-minutes: 75
+    # Shared with deploy.yml's deploy job: only one of them changes the environment at a time.
+    concurrency:
+      group: aws-environment
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+      API_DOMAIN: ${{ vars.API_DOMAIN }}
+      FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN }}
+      # infra/runtime variables (what terraform.tfvars holds on the laptop).
+      TF_VAR_admin_principal_arn: ${{ vars.AWS_ADMIN_PRINCIPAL_ARN }}
+      TF_VAR_github_infra_role_arn: ${{ vars.AWS_INFRA_ROLE_ARN }}
+      TF_VAR_github_deploy_role_arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 5400 # `up` can take longer than the default hour
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: 1.17.0
+          # The wrapper adds extra text to stdout, which breaks `terraform output -raw` in the scripts.
+          terraform_wrapper: false
+      # The input goes through an env var and a fixed list, never straight into the shell line.
+      - env:
+          ACTION: ${{ inputs.action }}
+        run: |
+          case "$ACTION" in
+            up|pause|resume|down) "scripts/aws/$ACTION.sh" ;;
+            *) echo "unknown action: $ACTION" >&2; exit 1 ;;
+          esac
+
+  deploy:
+    needs: infra
+    if: inputs.action == 'up'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

@@ -3,6 +3,7 @@ package com.jiraagentic.app.service;
 import com.jiraagentic.app.dto.IssueAttachmentDto;
 import com.jiraagentic.app.entity.Issue;
 import com.jiraagentic.app.entity.IssueAttachment;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.repository.IssueAttachmentRepository;
 import com.jiraagentic.app.repository.IssueRepository;
 import com.jiraagentic.app.event.AttachmentDeletedEvent;
@@ -32,6 +33,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -100,23 +102,36 @@ public class IssueAttachmentService {
                 issueHistoryService.recordEvent(issue, actorUserId, "attachment_uploaded", "attached a file");
                 issueHistoryService.recordFieldChange(issue, actorUserId, "Attachment", "None", originalFilename);
             }
-            applicationEventPublisher.publishEvent(new AttachmentUploadedEvent(
-                    saved.getId(),
-                    issue.getId(),
-                    issue.getIssueKey(),
-                    issue.getSpace().getId(),
-                    attachmentStorage,
-                    useS3Storage() ? attachmentBucket : "",
-                    storageFilename,
-                    originalFilename,
-                    file.getContentType() != null ? file.getContentType() : "",
-                    file.getSize(),
-                    listInAttachmentPanel,
-                    Instant.now()));
+            applicationEventPublisher.publishEvent(uploadedEvent(saved));
             return IssueAttachmentDto.from(saved);
         } catch (IOException e) {
             throw new RuntimeException("Failed to store attachment", e);
         }
+    }
+
+    /** Sends this attachment's ingestion event again; see {@link IssueService#resendContentEvent}. */
+    @Transactional
+    public Optional<SourceName> resendUploadedEvent(Long attachmentId) {
+        Optional<IssueAttachment> attachment = issueAttachmentRepository.findById(attachmentId);
+        attachment.ifPresent(a -> applicationEventPublisher.publishEvent(uploadedEvent(a)));
+        return attachment.map(SourceName::of);
+    }
+
+    private AttachmentUploadedEvent uploadedEvent(IssueAttachment attachment) {
+        Issue issue = attachment.getIssue();
+        return new AttachmentUploadedEvent(
+                attachment.getId(),
+                issue.getId(),
+                issue.getIssueKey(),
+                issue.getSpace().getId(),
+                attachmentStorage,
+                useS3Storage() ? attachmentBucket : "",
+                attachment.getStorageFilename(),
+                attachment.getOriginalFilename(),
+                attachment.getContentType() != null ? attachment.getContentType() : "",
+                attachment.getSizeBytes(),
+                attachment.isListInAttachmentPanel(),
+                Instant.now());
     }
 
     public ResponseEntity<Resource> download(Long issueId, Long attachmentId) {

@@ -1,0 +1,58 @@
+# The LLM gateway. The only pod with the provider keys; ai-service and vectorization-service reach
+# it at http://litellm:4000 with their own virtual keys. No public route.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: orchestra
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: litellm }
+  template:
+    metadata:
+      labels: { app: litellm }
+    spec:
+      containers:
+        - name: litellm
+          # A fixed release, not main-stable: that tag moves, and two pods could run different versions.
+          # v1.93.0 has the same digest as the main-stable image the local stack ran on 2026-11-24.
+          image: ${ECR_REGISTRY}/ghcr/berriai/litellm:v1.93.0
+          args: ["--config", "/app/config.yaml", "--port", "4000"]
+          ports: [{ containerPort: 4000 }]
+          env:
+            - name: RDS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: RDS_HOST } }
+            - name: DB_LITELLM_PASSWORD
+              valueFrom: { secretKeyRef: { name: litellm, key: DB_LITELLM_PASSWORD } }
+            - name: DATABASE_URL
+              value: "postgresql://litellm:$(DB_LITELLM_PASSWORD)@$(RDS_HOST):5432/litellm?sslmode=require"
+            # Response cache (config.yaml cache_params) on ElastiCache, which only accepts TLS.
+            - name: REDIS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: REDIS_HOST } }
+            - { name: REDIS_SSL, value: "True" }
+            - { name: PHOENIX_COLLECTOR_ENDPOINT, value: "http://phoenix.monitoring:4317" }
+            - { name: PHOENIX_PROJECT_NAME, value: "litellm-gateway" }
+            - { name: OTEL_SERVICE_NAME, value: "litellm-gateway" }
+          envFrom:
+            - secretRef: { name: litellm } # LITELLM_MASTER_KEY, OPENAI_API_KEY, GEMINI_API_KEY
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1Gi }
+          readinessProbe:
+            httpGet: { path: /health/readiness, port: 4000 }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: config, mountPath: /app/config.yaml, subPath: config.yaml }
+      volumes:
+        - name: config
+          configMap: { name: litellm-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: orchestra
+spec:
+  selector: { app: litellm }
+  ports: [{ port: 4000, targetPort: 4000 }]

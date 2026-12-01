@@ -8,6 +8,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 class S3StorageConfigTest {
 
@@ -22,10 +23,18 @@ class S3StorageConfigTest {
     }
 
     @Test
-    void blankEndpointAndKeysUseRealS3AndTheTaskRole() {
+    void blankEndpointAndKeysUseRealS3AndThePodsRole() {
         try (S3Client client = config.s3Client("", "us-east-1", "", "", false)) {
             assertThat(client.serviceClientConfiguration().endpointOverride()).isEmpty();
             assertThat(client.serviceClientConfiguration().credentialsProvider()).isInstanceOf(DefaultCredentialsProvider.class);
         }
+    }
+
+    // The AWS SDK loads this class by name when a pod uses IRSA. Without the sts module it fails only
+    // at runtime on EKS ("the 'sts' service module must be on the class path"), so check it here.
+    @Test
+    void irsaCredentialsSupportIsOnTheClasspath() {
+        assertThatCode(() -> Class.forName("software.amazon.awssdk.services.sts.internal.StsWebIdentityCredentialsProviderFactory"))
+                .doesNotThrowAnyException();
     }
 }

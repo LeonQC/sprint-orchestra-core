@@ -1,4 +1,4 @@
--- Runs once, when the local PostgreSQL volume is first created. On RDS, run scripts/bootstrap_rag.py instead.
+-- Runs once, when the local PostgreSQL volume is first created. On RDS, infra/db/rag_role.sql does the same.
 -- Keep this as SQL: the entrypoint reads it without executing files from a host bind mount.
 \ir /opt/rag-schema/rag_schema.sql
 CREATE ROLE rag LOGIN PASSWORD 'rag123';

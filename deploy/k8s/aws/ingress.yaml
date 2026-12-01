@@ -1,0 +1,40 @@
+# The AWS Load Balancer Controller reads this and creates the public ALB, its HTTPS listener, one
+# target group per Service, and the security group rules. Deleting it deletes all of that, which is
+# why scripts/aws/down.sh deletes it before `terraform destroy`.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: orchestra
+  namespace: orchestra
+  annotations:
+    alb.ingress.kubernetes.io/load-balancer-name: orchestra-public # fixed name, so scripts can find it
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip # pod IPs (Fargate has no nodes)
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]' # no port 80: HTTPS only
+    alb.ingress.kubernetes.io/certificate-arn: ${CERTIFICATE_ARN}
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/wafv2-acl-arn: ${WAF_ACL_ARN}
+    # Longer than the longest non-streaming call (300 s), so it is never cut off.
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=400
+    alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=300
+    # ai-service's routes are /ask, /mcp, ...: strip /api/ai, like the local Vite proxy. Needs the
+    # controller v2.14.1+; the name after `transforms.` must equal the Service name below.
+    alb.ingress.kubernetes.io/transforms.ai-service: >
+      [{"type":"url-rewrite","urlRewriteConfig":{"rewrites":[{"regex":"^/api/ai/(.*)$","replace":"/$1"}]}}]
+    alb.ingress.kubernetes.io/actions.internal-only: >
+      {"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404"}}
+spec:
+  ingressClassName: alb
+  rules:
+    - host: ${API_DOMAIN} # requests to the ALB's own AWS name match no rule: 404
+      http:
+        # Only these paths are public. ai-service serves /metrics and /stats without login, so they
+        # are blocked here; Prometheus reaches them inside the cluster.
+        paths:
+          - { path: /api/ai/metrics, pathType: Prefix, backend: { service: { name: internal-only, port: { name: use-annotation } } } }
+          - { path: /api/ai/stats,   pathType: Prefix, backend: { service: { name: internal-only, port: { name: use-annotation } } } }
+          - { path: /api/ai/healthz, pathType: Prefix, backend: { service: { name: internal-only, port: { name: use-annotation } } } }
+          - { path: /api/ai,         pathType: Prefix, backend: { service: { name: ai-service,   port: { number: 8200 } } } }
+          - { path: /api,            pathType: Prefix, backend: { service: { name: jira-backend, port: { number: 8081 } } } }
+          - { path: /oauth2,         pathType: Prefix, backend: { service: { name: jira-backend, port: { number: 8081 } } } }
+          - { path: /login/oauth2,   pathType: Prefix, backend: { service: { name: jira-backend, port: { number: 8081 } } } }

@@ -258,6 +258,88 @@ class VectorStore:
             stage_ms or {},
         )
 
+    async def find_unindexed(self, source_type: str, source_ids: Sequence[int]) -> List[int]:
+        """The ids, of those given, that never reached ingestion: no status row (or only a `deleted`
+        one) and no chunks. Chunks count as present because documents indexed before status
+        tracking existed have chunks but no status row.
+        """
+        rows = await self._pool.fetch(
+            """
+            SELECT wanted.source_id FROM unnest($2::bigint[]) AS wanted(source_id)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM ingestion_status s
+                WHERE s.source_type = $1 AND s.source_id = wanted.source_id AND s.state <> 'deleted'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM chunks c WHERE c.chunk_type = $1 AND c.source_id = wanted.source_id
+            )
+            ORDER BY wanted.source_id
+            """,
+            source_type,
+            list(source_ids),
+        )
+        return [row["source_id"] for row in rows]
+
+    async def list_indexed_ids(self, source_type: str, after_id: int, limit: int) -> List[int]:
+        """Ids of this type that ingestion holds (chunks, or a status row not marked deleted), in id
+        order after ``after_id``: a page of them, for jira-backend to check which no longer exist.
+        """
+        rows = await self._pool.fetch(
+            """
+            SELECT source_id FROM (
+                SELECT source_id FROM ingestion_status WHERE source_type = $1 AND state <> 'deleted'
+                UNION
+                SELECT source_id FROM chunks WHERE chunk_type = $1
+            ) held
+            WHERE source_id > $2
+            ORDER BY source_id
+            LIMIT $3
+            """,
+            source_type,
+            after_id,
+            limit,
+        )
+        return [row["source_id"] for row in rows]
+
+    async def get_status_identities(self, source_type: str, source_ids: Sequence[int]) -> dict:
+        """space_id, issue_key and source_label per id, from the status rows that exist."""
+        rows = await self._pool.fetch(
+            """
+            SELECT source_id, space_id, issue_key, source_label FROM ingestion_status
+            WHERE source_type = $1 AND source_id = ANY($2::bigint[])
+            """,
+            source_type,
+            list(source_ids),
+        )
+        identities = {}
+        for row in rows:
+            identities[row["source_id"]] = {
+                "space_id": row["space_id"], "issue_key": row["issue_key"], "source_label": row["source_label"],
+            }
+        return identities
+
+    async def find_outdated(
+        self, source_type: str, source_ids: Sequence[int], source_updated_at: Sequence[datetime],
+    ) -> List[int]:
+        """The ids whose last edit (``source_updated_at``, same order as ``source_ids``) is newer than
+        when ingestion last handled them: the edit's event never arrived. Ids with no status row are
+        left to find_unindexed.
+        """
+        rows = await self._pool.fetch(
+            """
+            SELECT src.source_id
+            FROM unnest($2::bigint[], $3::timestamptz[]) AS src(source_id, edited_at)
+            JOIN ingestion_status s
+              ON s.source_type = $1 AND s.source_id = src.source_id AND s.state <> 'deleted'
+            WHERE s.updated_at < src.edited_at
+            ORDER BY src.source_id
+            """,
+            source_type,
+            list(source_ids),
+            list(source_updated_at),
+        )
+        return [row["source_id"] for row in rows]
+
     async def query_ingestion_status(
         self,
         *,

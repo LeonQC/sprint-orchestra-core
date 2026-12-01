@@ -22,6 +22,7 @@ from app.cache.semantic_cache import (
     RedisSemanticCache,
     _data_version,
     _identifiers,
+    _is_missing_index_error,
     build_cache,
     code_version,
 )
@@ -238,6 +239,14 @@ async def test_real_redis_stack_semantic_hit_and_cross_space_isolation():
         if keys:
             await client.delete(*keys)
         await client.aclose()
+
+
+def test_missing_index_error_is_recognised_on_redis_stack_and_valkey():
+    # Error texts copied from redis-stack 7.4 and valkey-bundle 9.0 (ElastiCache's engine).
+    assert _is_missing_index_error(Exception("aicache_vec_idx_v6: no such index"))
+    assert _is_missing_index_error(Exception("Index with name 'aicache_vec_idx_v6' not found"))
+    assert not _is_missing_index_error(Exception("Connection refused"))
+    assert not _is_missing_index_error(Exception("Key not found"))
 
 
 def test_identifiers_are_the_words_with_a_digit():

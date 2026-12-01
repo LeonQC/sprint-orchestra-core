@@ -1,5 +1,5 @@
 server:
-  # Browsers reach this through the Vite dev proxy locally (CloudFront + ALB on AWS), never directly.
+  # Browsers reach this through the Vite dev proxy locally (the ALB on AWS), never directly.
   port: 8081
 
 spring:
@@ -53,6 +53,11 @@ spring:
         # is 60s — a dead broker would hold every attachment upload response hostage until
         # the client times out. Fail fast and just log the warning instead.
         max.block.ms: ${SPRING_KAFKA_PRODUCER_MAX_BLOCK_MS:2000}
+
+logging:
+  pattern:
+    # Adds the request id (RequestIdFilter) after the level, e.g. "INFO [3f9a1c2b7d4e]"; "-" outside a request.
+    level: "%5p [%X{request_id:--}]"
 
 springdoc:
   api-docs:
@@ -125,6 +130,16 @@ app:
       enabled: ${APP_KAFKA_CONTENT_INGESTION_ENABLED:true}
       topic: ${APP_KAFKA_CONTENT_INGESTION_TOPIC:jira.content.ingestion}
 
+  # Re-sends issues/comments/attachments whose Kafka event never reached vectorization-service
+  # (see IngestionReconciler). Runs first-run-delay after startup, then every interval.
+  ingestion:
+    reconcile:
+      enabled: ${APP_INGESTION_RECONCILE_ENABLED:true}
+      vectorization-url: ${VECTORIZATION_SERVICE_URL:http://localhost:8100}
+      first-run-delay: ${APP_INGESTION_RECONCILE_FIRST_RUN_DELAY:PT10M}
+      interval: ${APP_INGESTION_RECONCILE_INTERVAL:PT24H}
+      max-resend-per-run: ${APP_INGESTION_RECONCILE_MAX_RESEND:500}
+
   # GitHub OAuth. Set GITHUB_OAUTH_ENABLED=true and OAuth app credentials from GitHub Developer settings.
   oauth2:
     github:
@@ -158,7 +173,7 @@ app:
     # Kept for fallback when storage=local.
     dir: ${user.home}/.jira-agentic-ai/attachments
     s3:
-      # Local MinIO. On AWS set the endpoint and both keys to empty (real S3 + the ECS task role).
+      # Local MinIO. On AWS set the endpoint and both keys to empty (real S3 + the pod's IRSA role).
       endpoint: ${APP_ATTACHMENTS_S3_ENDPOINT:http://localhost:9000}
       region: ${APP_ATTACHMENTS_S3_REGION:us-east-1}
       bucket: ${APP_ATTACHMENTS_S3_BUCKET:jira-attachments}

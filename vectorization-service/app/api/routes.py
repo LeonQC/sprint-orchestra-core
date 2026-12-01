@@ -13,6 +13,7 @@ from datetime import date, datetime
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from openinference.semconv.trace import OpenInferenceSpanKindValues, SpanAttributes
 from pydantic import BaseModel, Field, field_validator
 
@@ -68,6 +69,17 @@ async def healthz(request: Request) -> dict:
         "indexed_count": es_count,
         "index_drift": (pg_count - es_count) if (pg_count is not None and es_count is not None) else None,
     }
+
+
+@router.get("/healthz/live")
+async def healthz_live(request: Request) -> JSONResponse:
+    """Liveness probe: 503 once the Kafka consumer loop has died, so Kubernetes restarts the pod.
+
+    Kept apart from /healthz (readiness): a dead consumer stops ingestion but search still works,
+    so it shouldn't take the pod out of service; a restart is what brings the consumer back.
+    """
+    running = request.app.state.consumer.stats.running
+    return JSONResponse({"consumer_running": running}, status_code=200 if running else 503)
 
 
 @router.get("/stats")
@@ -756,6 +768,108 @@ async def ingestion_status(
         counts_by_state=result.counts_by_state,
         rows=[IngestionStatusRowOut(**asdict(r)) for r in result.rows],
     )
+
+
+class UnindexedRequest(BaseModel):
+    source_type: Literal["issue", "comment", "attachment"]
+    source_ids: List[int] = Field(max_length=1000)
+
+
+class UnindexedResponse(BaseModel):
+    missing_ids: List[int]
+
+
+@router.post("/ingestion/unindexed", response_model=UnindexedResponse)
+async def ingestion_unindexed(req: UnindexedRequest, request: Request) -> UnindexedResponse:
+    """Which of these sources never reached ingestion at all (lost Kafka event). jira-backend's
+    reconciler calls this with batches of its ids and re-sends the missing ones.
+    """
+    missing = await request.app.state.store.find_unindexed(req.source_type, req.source_ids)
+    return UnindexedResponse(missing_ids=missing)
+
+
+class EditedSource(BaseModel):
+    source_id: int
+    updated_at: datetime
+
+
+class OutdatedRequest(BaseModel):
+    # Only comments: an issue's updated_at also moves on a status change, which sends no event.
+    source_type: Literal["comment"]
+    sources: List[EditedSource] = Field(max_length=1000)
+
+
+class OutdatedResponse(BaseModel):
+    outdated_ids: List[int]
+
+
+@router.post("/ingestion/outdated", response_model=OutdatedResponse)
+async def ingestion_outdated(req: OutdatedRequest, request: Request) -> OutdatedResponse:
+    """Which of these were edited after ingestion last handled them (lost edit event). Called by
+    jira-backend's reconciler, which then re-sends them.
+    """
+    outdated = await request.app.state.store.find_outdated(
+        req.source_type,
+        [s.source_id for s in req.sources],
+        [s.updated_at for s in req.sources],
+    )
+    return OutdatedResponse(outdated_ids=outdated)
+
+
+class IndexedIdsRequest(BaseModel):
+    source_type: Literal["issue", "comment", "attachment"]
+    after_id: int = 0
+    limit: int = Field(default=1000, ge=1, le=1000)
+
+
+class IndexedIdsResponse(BaseModel):
+    source_ids: List[int]
+
+
+@router.post("/ingestion/indexed-ids", response_model=IndexedIdsResponse)
+async def ingestion_indexed_ids(req: IndexedIdsRequest, request: Request) -> IndexedIdsResponse:
+    """One page of the ids ingestion holds for a type. jira-backend's reconciler pages through them
+    to find ones it no longer has (their delete event was lost).
+    """
+    ids = await request.app.state.store.list_indexed_ids(req.source_type, req.after_id, req.limit)
+    return IndexedIdsResponse(source_ids=ids)
+
+
+class RemoveRequest(BaseModel):
+    source_type: Literal["issue", "comment", "attachment"]
+    source_ids: List[int] = Field(max_length=500)
+
+
+class RemovedSource(BaseModel):
+    source_id: int
+    space_id: Optional[int] = None
+    issue_key: Optional[str] = None
+    name: Optional[str] = None
+
+
+class RemoveResponse(BaseModel):
+    removed: List[RemovedSource]
+
+
+@router.post("/ingestion/remove", response_model=RemoveResponse)
+async def ingestion_remove(req: RemoveRequest, request: Request) -> RemoveResponse:
+    """Delete sources jira-backend says no longer exist, so Ask AI stops answering from deleted
+    content. Returns what each one was, for the alert email.
+    """
+    store = request.app.state.store
+    pipeline = request.app.state.pipeline
+    identities = await store.get_status_identities(req.source_type, req.source_ids)
+    removed = []
+    for source_id in req.source_ids:
+        identity = identities.get(source_id, {})
+        # The same lock the Kafka consumer holds, so this never interleaves with an event for it.
+        async with pipeline.lock:
+            await pipeline.remove_source(req.source_type, source_id, identity)
+        removed.append(RemovedSource(
+            source_id=source_id, space_id=identity.get("space_id"),
+            issue_key=identity.get("issue_key"), name=identity.get("source_label"),
+        ))
+    return RemoveResponse(removed=removed)
 
 
 class IndexWatermarkResponse(BaseModel):

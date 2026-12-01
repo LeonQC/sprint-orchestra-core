@@ -28,6 +28,8 @@ dependencies {
     implementation("org.flywaydb:flyway-core")
     implementation(platform("software.amazon.awssdk:bom:2.31.72"))
     implementation("software.amazon.awssdk:s3")
+    // On EKS the pod gets AWS credentials through IRSA; the SDK needs this module to trade the pod's token with STS.
+    implementation("software.amazon.awssdk:sts")
 
     implementation("org.postgresql:postgresql:42.7.3")
 

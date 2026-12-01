@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) and fill in. In GitHub Actions the same values come from
+# repository variables (TF_VAR_...), see .github/workflows/infra.yml.
+
+# Your IAM user, as `aws sts get-caller-identity --query Arn --output text` prints it after `aws login`.
+admin_principal_arn = "arn:aws:iam::123456789012:user/your-name"
+
+# From `terraform -chdir=infra/base output`.
+github_infra_role_arn  = "arn:aws:iam::123456789012:role/github-infra"
+github_deploy_role_arn = "arn:aws:iam::123456789012:role/github-deploy"
+
+# eks_version = "1.36"

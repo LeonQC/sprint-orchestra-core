@@ -117,3 +117,13 @@ async def test_unknown_event_type_is_skipped_not_processed():
     rec = _record({**VALID_ISSUE, "eventType": "widget_created"})
     assert await c._process(rec) is True
     assert c.stats.skipped_poison == 1 and c.stats.processed == 0
+
+
+async def test_skipped_messages_are_counted_for_the_alert():
+    from prometheus_client import REGISTRY
+
+    before = REGISTRY.get_sample_value("ingest_messages_skipped_total", {"reason": "unparseable"})
+    c = _consumer(FakePipeline())
+    await c._process(SimpleNamespace(value=b"{not json", offset=0, topic="t", partition=0))
+
+    assert REGISTRY.get_sample_value("ingest_messages_skipped_total", {"reason": "unparseable"}) == before + 1

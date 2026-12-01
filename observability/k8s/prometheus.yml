@@ -1,0 +1,42 @@
+# AWS copy of ../prometheus.yml. Same rules; firing alerts go to the Alertmanager sidecar in the same
+# pod (localhost:9093), which emails them through SNS (k8s/alertmanager.yml). The targets differ:
+# instead of fixed host:port pairs, Prometheus asks Kubernetes for every pod in `orchestra` that has the
+# prometheus.io/scrape annotation, so each replica of jira-backend and ai-service is scraped on its own.
+global:
+  scrape_interval: 15s # 5s locally; 15s is plenty for alerts and costs a third of the samples
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [localhost:9093]
+
+scrape_configs:
+  - job_name: app-pods
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [orchestra] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        regex: "true"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        regex: (.+)
+        target_label: __metrics_path__
+      - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        regex: (.+);(.+)
+        replacement: $1:$2
+        target_label: __address__
+      # job = the pod's `app` label, so rules/slo.yml and the dashboard keep their job names
+      # (jira-backend, ai-service, vectorization-service).
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: job
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: instance
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]

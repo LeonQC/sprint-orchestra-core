@@ -2,7 +2,10 @@ package com.jiraagentic.app.exception;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.util.unit.DataSize;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -13,6 +16,10 @@ import org.springframework.web.server.ResponseStatusException;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    // Field default so `new GlobalExceptionHandler()` in unit tests still works.
+    @Value("${spring.servlet.multipart.max-file-size:20MB}")
+    private DataSize maxFileSize = DataSize.ofMegabytes(20);
 
     @ExceptionHandler(UserNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleUserNotFound(UserNotFoundException ex) {
@@ -33,6 +40,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ErrorResponse.of(HttpStatus.SERVICE_UNAVAILABLE.value(), "Search is temporarily unavailable"));
+    }
+
+    /**
+     * Without this the upload falls through to {@link #handleRuntime}: a 500 saying "Maximum upload
+     * size exceeded", with no limit in it. 413 is the real status, and the message says the limit.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        String msg = "File is larger than the " + maxFileSize.toMegabytes() + " MB limit";
+        return ResponseEntity
+                .status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ErrorResponse.of(HttpStatus.PAYLOAD_TOO_LARGE.value(), msg));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -94,6 +113,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
+        // Spring's own request errors (unknown path 404, wrong method 405, missing parameter 400)
+        // already know their status. Without this they became 500 + an ERROR log, so every bot
+        // probing a made-up URL looked like an application bug and counted toward the 5xx alert.
+        if (ex instanceof org.springframework.web.ErrorResponse springError) {
+            int status = springError.getStatusCode().value();
+            return ResponseEntity.status(status).body(ErrorResponse.of(status, springError.getBody().getTitle()));
+        }
         // Spring sometimes wraps failures (e.g. transaction / servlet) so the
         // real message is on the cause chain — unwrap before returning a generic 500.
         Throwable t = ex;

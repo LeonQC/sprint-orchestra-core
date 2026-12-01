@@ -1,0 +1,38 @@
+name: still-running
+
+# A reminder, not something that shuts anything down: every night, if the AWS environment still
+# exists, this run fails, and GitHub emails you about the failed run. A forgotten environment costs
+# about $15-20 a day (paused: about $10), and the budget email can arrive a day late.
+# Shutting down needs your approval (infra -> down), so it isn't done here.
+#
+# No address here on purpose: GitHub emails a failed scheduled run to whoever last changed the cron
+# line below, at their GitHub account's email. Needs Settings -> Notifications -> Actions -> Email on.
+
+on:
+  schedule:
+    - cron: "0 7 * * *" # 23:00 Pacific standard time; GitHub may start it a few minutes late
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  check:
+    # Nothing to check until AWS is set up for this repo.
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - run: |
+          if ! aws eks describe-cluster --name orchestra >/dev/null 2>&1; then
+            echo "No AWS environment is running."
+            exit 0
+          fi
+          db=$(aws rds describe-db-instances --db-instance-identifier orchestra \
+                 --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null || echo missing)
+          echo "::error::The AWS environment is still up (RDS is $db). Paused or not, it bills by the hour. Done for now? Actions -> infra -> down."
+          exit 1

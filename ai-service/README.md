@@ -59,6 +59,7 @@ PostgreSQL (`:5432`) must be running. For a minimal standalone process, set `AI_
 | POST | `/sprint-pace` | Pace signals computed in code, plus a grounded explanation |
 | POST/GET | `/sprint-recovery/**` | Sprint Recovery: start, clarify, decide, retry, re-evaluate, stop, history, time travel |
 | POST | `/summarize-comments`, `/description-review`, `/link-similar-work-items` | Issue-level actions |
+| POST | `/attachments/ai-status` | `{spaceId, issueKey}` → each attachment's indexing state (queued files are absent). Read from vectorization-service's `/ingestion/status`; no LLM call |
 | POST | `/mcp` | MCP server (Streamable HTTP); public path `/api/ai/mcp` |
 
 Request and response models are in the generated OpenAPI document (`/docs`).
@@ -366,7 +367,7 @@ Durable-workflow integration tests use PostgreSQL when it is reachable; CI start
 
 ## Deployment
 
-Route only the public `/api/ai/**` paths to this service (CloudFront → internal ALB). It verifies every request's JWT itself;
+Route only the public `/api/ai/**` paths to this service (the ALB's Ingress rules on AWS). It verifies every request's JWT itself;
 `/metrics`, `/healthz*` and `/stats` must stay internal.
 
 The service uses one PostgreSQL instance: business records in `pocdb.public` (read through

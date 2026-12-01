@@ -10,7 +10,7 @@ global:
 rule_files:
   - /etc/prometheus/rules/*.yml
 
-# Prometheus decides that an alert is firing; Alertmanager decides who hears about it (Slack here),
+# Prometheus decides that an alert is firing; Alertmanager decides who hears about it (email here),
 # groups related alerts into one message and repeats it while it keeps firing.
 alerting:
   alertmanagers:

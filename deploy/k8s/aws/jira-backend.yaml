@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jira-backend
+  namespace: orchestra
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::${ACCOUNT_ID}:role/orchestra-jira-backend # IRSA: the attachments bucket
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jira-backend
+  namespace: orchestra
+spec:
+  # No `replicas:` here: the HPA owns the count, and a value here would reset it on every apply.
+  selector:
+    matchLabels: { app: jira-backend }
+  template:
+    metadata:
+      labels: { app: jira-backend }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      serviceAccountName: jira-backend
+      # Longer than the target group's 300 s deregistration delay, so open requests finish first.
+      terminationGracePeriodSeconds: 320
+      containers:
+        - name: jira-backend
+          image: ${ECR_REGISTRY}/jira-backend:${IMAGE_TAG}
+          ports: [{ containerPort: 8081 }]
+          resources:
+            # Fargate sizes the pod's VM from the requests; the HPA measures CPU against them.
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1Gi }
+          env:
+            - { name: JAVA_OPTS, value: "-XX:MaxRAMPercentage=75" }
+            - name: RDS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: RDS_HOST } }
+            - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://$(RDS_HOST):5432/pocdb?sslmode=require" }
+            - { name: SPRING_DATASOURCE_USERNAME, value: poc }
+            - { name: SPRING_JPA_SHOW_SQL, value: "false" }
+            - name: SPRING_DATA_REDIS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: REDIS_HOST } }
+            - { name: SPRING_DATA_REDIS_SSL_ENABLED, value: "true" }
+            - { name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            # IngestionReconciler asks it which items never reached the AI index.
+            - { name: VECTORIZATION_SERVICE_URL, value: "http://vectorization-service:8100" }
+            - name: APP_OPENSEARCH_URI
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: OPENSEARCH_URL } }
+            # Empty endpoint and keys = real S3 with the IRSA role.
+            - { name: APP_ATTACHMENTS_S3_ENDPOINT, value: "" }
+            - { name: APP_ATTACHMENTS_S3_ACCESS_KEY, value: "" }
+            - { name: APP_ATTACHMENTS_S3_SECRET_KEY, value: "" }
+            - { name: APP_ATTACHMENTS_S3_BUCKET, value: "${ATTACHMENTS_BUCKET}" }
+            - { name: APP_ATTACHMENTS_S3_PATH_STYLE_ACCESS, value: "false" }
+            # A missing key or demo password must stop startup, not fall back to a dev default.
+            - { name: APP_JWT_ALLOW_GENERATED_KEY, value: "false" }
+            - { name: APP_AUTH_DEMO_ACCOUNTS_ENABLED, value: "false" }
+            - { name: APP_CORS_ALLOWED_ORIGIN_PATTERNS, value: "${FRONTEND_ORIGIN}" }
+            - { name: FRONTEND_BASE_URL, value: "${FRONTEND_ORIGIN}" }
+          envFrom:
+            # APP_JWT_PRIVATE_KEY, INTERNAL_SERVICE_TOKEN, APP_AUTH_DEMO_PASSWORD, SPRING_DATASOURCE_PASSWORD
+            - secretRef: { name: jira-backend }
+          readinessProbe:
+            # The readiness group turns on only after startup has finished (Flyway included).
+            httpGet: { path: /actuator/health/readiness, port: 8081 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          lifecycle:
+            # Keep serving briefly after removal starts, while the ALB notices the target is draining.
+            preStop:
+              sleep: { seconds: 15 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jira-backend
+  namespace: orchestra
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
+spec:
+  selector: { app: jira-backend }
+  ports: [{ port: 8081, targetPort: 8081 }]

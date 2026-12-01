@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import replace
-from typing import List
+from typing import List, Optional
 
 from app.config import Settings
 from app.db.vector_store import VectorStore
@@ -162,11 +162,24 @@ class IngestPipeline:
             await tracker.stage(Stage.STORE)
         await self._store.replace_source(chunk_type, source_id, chunks, vectors, parents or [])
 
+    async def remove_source(self, source_type: str, source_id: int, identity: dict) -> int:
+        """Delete a source jira-backend no longer has: its delete event never arrived. The same
+        deletes the *_deleted events do (an issue takes its comment and attachment chunks with it),
+        recorded as `deleted` in ingestion_status.
+        """
+        tracker = self._tracker.begin(source_type=source_type, source_id=source_id, **identity)
+        if source_type == "issue":
+            removed = await self._store.delete_issue(source_id)
+        else:
+            removed = await self._store.delete_source(source_type, source_id)
+        await tracker.deleted(removed)
+        return removed
+
     # --- Issues ---
     async def handle_issue(self, msg: IssueIngestionMessage) -> None:
         tracker = self._tracker.begin(
             source_type="issue", source_id=msg.issue_id, space_id=msg.space_id,
-            issue_key=msg.issue_key, source_label=msg.issue_key, event_id=msg.event_id,
+            issue_key=msg.issue_key, source_label=issue_label(msg.title), event_id=msg.event_id,
         )
         try:
             await self._handle_issue(msg, tracker)
@@ -257,7 +270,7 @@ class IngestPipeline:
     async def handle_comment(self, msg: CommentIngestionMessage) -> None:
         tracker = self._tracker.begin(
             source_type="comment", source_id=msg.comment_id, space_id=msg.space_id,
-            issue_key=msg.issue_key, source_label=f"comment on {msg.issue_key}",
+            issue_key=msg.issue_key, source_label=comment_label(msg),
             event_id=msg.event_id,
         )
         try:
@@ -541,6 +554,25 @@ def paged_location(piece: PagedChunk, base: dict | None) -> tuple[int | None, di
     else:
         provenance.pop("page_end", None)
     return piece.first_page, provenance
+
+
+# The labels below are what alert emails show, so a person can find the item without an id.
+# jira-backend's SourceName names items the same way.
+_SNIPPET_CHARS = 40
+
+
+def _snippet(text: str) -> str:
+    return text if len(text) <= _SNIPPET_CHARS else text[:_SNIPPET_CHARS].rstrip() + "…"
+
+
+def issue_label(title: Optional[str]) -> str:
+    return f'issue "{_snippet(html_to_text(title))}"'
+
+
+def comment_label(msg: CommentIngestionMessage) -> str:
+    """Who wrote it, when, and how it starts, e.g. 'comment by Alice (Nov 1): "Checked again…"'."""
+    when = f" ({msg.created_at:%b} {msg.created_at.day})" if msg.created_at else ""
+    return f'comment by {msg.author_name or "someone"}{when}: "{_snippet(html_to_text(msg.content))}"'
 
 
 def comment_provenance(msg: CommentIngestionMessage) -> dict:

@@ -17,7 +17,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-# The browser-facing origin external agents use: the Vite dev proxy locally, CloudFront when deployed.
+# The browser-facing origin external agents use: the Vite dev proxy locally, https://api.<domain> when deployed.
 BASE_URL = os.getenv("API_BASE_URL", "http://localhost:5173")
 
 

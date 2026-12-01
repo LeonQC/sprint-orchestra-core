@@ -4,6 +4,7 @@ import com.jiraagentic.app.dto.CommentDto;
 import com.jiraagentic.app.dto.CreateCommentRequest;
 import com.jiraagentic.app.entity.Comment;
 import com.jiraagentic.app.entity.Issue;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.event.CommentContentChangedEvent;
 import com.jiraagentic.app.event.CommentDeletedEvent;
 import com.jiraagentic.app.repository.CommentRepository;
@@ -19,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -52,6 +54,7 @@ public class CommentService {
         comment.setIssue(issue);
         comment.setAuthor(userRepository.findById(req.getAuthorId())
                 .orElseThrow(() -> new RuntimeException("User not found: " + req.getAuthorId())));
+        TextLimits.check("Comment", req.getContent(), TextLimits.MAX_TEXT_CHARS);
         comment.setContent(req.getContent());
         comment.setParentId(resolveThreadRoot(issueId, req.getParentId()));
         comment.setReplyToId(req.getParentId());
@@ -68,6 +71,7 @@ public class CommentService {
                 .orElseThrow(() -> new RuntimeException("Comment not found: " + commentId));
         activeSpaceGuard.requireActive(comment.getIssue().getSpace());
         String oldContent = comment.getContent();
+        TextLimits.check("Comment", content, TextLimits.MAX_TEXT_CHARS);
         comment.setContent(content);
         Comment saved = commentRepository.save(comment);
         issueHistoryService.recordFieldChange(
@@ -81,6 +85,14 @@ public class CommentService {
                 saved.getAuthor() != null ? saved.getAuthor().getId() : null);
         applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(saved));
         return CommentDto.from(saved);
+    }
+
+    /** Sends this comment's ingestion event again; see {@link IssueService#resendContentEvent}. */
+    @Transactional
+    public Optional<SourceName> resendContentEvent(Long commentId) {
+        Optional<Comment> comment = commentRepository.findById(commentId);
+        comment.ifPresent(c -> applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(c)));
+        return comment.map(SourceName::of);
     }
 
     @Transactional

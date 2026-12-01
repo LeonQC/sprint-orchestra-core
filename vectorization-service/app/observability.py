@@ -11,7 +11,7 @@ import uuid
 from contextvars import ContextVar
 
 from fastapi import Request, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from starlette.middleware.base import BaseHTTPMiddleware
 
 _request_id: ContextVar[str] = ContextVar("request_id", default="-")
@@ -42,6 +42,41 @@ INGEST_UNCHANGED_TOTAL = Counter(
     "Re-ingested sources whose chunks matched what was stored, so embedding was skipped",
     ["chunk_type"],
 )
+# For alerts: ingestion problems nobody would otherwise see until Ask AI misses something.
+# A transient failure (embedding API down) is retried every few seconds and counts each time.
+INGEST_DOCUMENTS_FAILED_TOTAL = Counter(
+    "ingest_documents_failed_total", "Documents whose ingestion attempt ended in failed",
+    ["source_type", "stage"],
+)
+# Create every label pair at 0 up front: Prometheus's increase() can't see a series whose first sample
+# is already 1, so without this the first failure of each kind would never alert. Stages as in
+# app/ingest/status.py's Stage, plus "none" for a failure before any stage began.
+for _source_type in ("issue", "comment", "attachment", "sprint"):
+    for _stage in ("none", "fetch", "parse", "chunk", "embed", "store"):
+        INGEST_DOCUMENTS_FAILED_TOTAL.labels(_source_type, _stage)
+# One series per document that failed or is stuck, labelled with which one, so the alert email can
+# name each document and later say which ones were fixed. Capped (see app/ingest/health_monitor.py),
+# because every label combination is a separate series in Prometheus.
+INGEST_DOCUMENT_NEEDS_ATTENTION = Gauge(
+    "ingest_document_needs_attention",
+    "1 for each document whose ingestion failed or is stuck",
+    ["problem", "source_type", "source_id", "issue_key", "name", "stage", "error"],
+)
+# Kafka messages the consumer gave up on without processing (it can't read them, so retrying won't
+# help, and it skips them rather than block every message behind them). No status row is written
+# for these, so this counter is the only place they show up. Created at 0, as above.
+INGEST_MESSAGES_SKIPPED_TOTAL = Counter(
+    "ingest_messages_skipped_total", "Kafka messages skipped because they could not be read", ["reason"],
+)
+for _reason in ("unparseable", "malformed", "unknown_type"):
+    INGEST_MESSAGES_SKIPPED_TOTAL.labels(_reason)
+# All of them, including any beyond the listed ones, so the email can say "50 of 230".
+INGEST_DOCUMENTS_NEED_ATTENTION_TOTAL = Gauge(
+    "ingest_documents_need_attention_total", "How many documents failed or are stuck, listed or not",
+)
+INGEST_CONSUMER_RUNNING = Gauge(
+    "ingest_consumer_running", "1 while the Kafka ingestion consumer loop is running, else 0",
+)
 SEARCH_DEGRADED_TOTAL = Counter(
     "search_degraded_total", "Searches served BM25-only because the query embedding failed",
     ["requested_mode"],
@@ -50,6 +85,15 @@ SEARCH_DEGRADED_TOTAL = Counter(
 
 def get_request_id() -> str:
     return _request_id.get()
+
+
+def set_request_id(request_id: str):
+    """For work that doesn't arrive over HTTP (a Kafka message). Returns a token for reset_request_id."""
+    return _request_id.set(request_id)
+
+
+def reset_request_id(token) -> None:
+    _request_id.reset(token)
 
 
 class ObservabilityMiddleware(BaseHTTPMiddleware):

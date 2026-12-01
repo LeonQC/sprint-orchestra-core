@@ -5,11 +5,12 @@ exposes: metrics (`GET /metrics` in `vectorization-service` and `ai-service`, `a
 each; `/actuator/prometheus` in `jira-backend`), and distributed traces — LLM calls plus retrieval, across `ai-service` and
 `vectorization-service`, joined by W3C `traceparent` (see each service's `app/tracing.py`), with the
 LiteLLM proxy exporting its own gateway-side spans when traffic routes through it. Kept out of the main
-`docker-compose.yml`, so a plain `docker compose up` doesn't start five extra containers.
+`docker-compose.yml`, so a plain `docker compose up` doesn't start six extra containers.
 `scripts/dev_up.sh` does start it; the commands below run it on its own.
 
-On AWS the same containers run on ECS: `aws/` has the images (the official ones with this
-directory's config copied in) and Prometheus's AWS targets.
+On AWS the same containers run as pods on EKS (`deploy/k8s/monitoring/`), with this directory's
+files mounted as ConfigMaps. Two files are AWS-only: `k8s/prometheus.yml` (Prometheus's Kubernetes
+targets) and `k8s/alertmanager.yml` (alerts go to an SNS topic that emails, instead of to Mailpit).
 
 ## Run it
 
@@ -25,7 +26,8 @@ docker compose -f observability/docker-compose.observability.yml up -d
 open http://localhost:3001   # Grafana — anonymous admin access locally, see Security note
 open http://localhost:6006   # Phoenix — trace explorer
 open http://localhost:9090/alerts   # Prometheus — SLO alert state (see "Service-level objectives")
-open http://localhost:9093          # Alertmanager — what was sent to Slack, and silences
+open http://localhost:9093          # Alertmanager — what was sent, and silences
+open http://localhost:8025          # Mailpit — the alert emails themselves
 ```
 
 ## Traces (Phoenix)
@@ -191,22 +193,79 @@ open http://localhost:9090/rules
 open http://localhost:9090/alerts        # inactive / pending / firing
 ```
 
-### Getting alerts to Slack (Alertmanager)
+### Ingestion: content that never reaches Ask AI
 
-Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) sends
-it to Slack, groups alerts from the same incident into one message, repeats it every 4 hours while it
-keeps firing, sends a "resolved" message when it stops, and drops a warning when a critical alert for
-the same job is already firing.
+When an issue, comment or attachment fails to index, nothing errors: Ask AI just doesn't know about
+it. These alerts make that visible.
 
-The Slack webhook URL is a secret, so it is read from a gitignored file:
+| Alert | Fires when | What to do |
+|---|---|---|
+| `IngestionDocumentNeedsAttention` | A document's ingestion failed (e.g. a corrupt PDF) or is stuck (a worker died mid-document). One alert per document: `ingest_document_needs_attention{issue_key, source_type, source_id, name, stage, error}`, at most 50 | Re-upload the file or re-save the issue/comment. Error details: `POST /ingestion/status {"states":["failed"]}` |
+| `IngestionConsumerDown` (critical) | `ingest_consumer_running` = 0 for 5 min: the Kafka consumer crashed while HTTP kept serving | Restart vectorization-service (on AWS the liveness probe `/healthz/live` does it) |
+| `IngestionEventsNotPublished` | jira-backend's ingestion outbox has events waiting over 5 min to go to Kafka (`ingestion_outbox_oldest_unsent_age_seconds`): Kafka is down | Fix Kafka. Nothing is lost; the events go out in order once it's back, and the "resolved" email confirms it |
+| `IngestionOutboxDeadLetters` | An event Kafka will never take (over 1 MB, unserializable) was set aside so the rest keep flowing (`ingestion_outbox_dead`) | `SELECT id, message_key, last_error FROM ingestion_outbox WHERE dead_at IS NOT NULL`; fix the cause, delete the row |
+| `IngestionMessagesSkipped` | vectorization-service skipped Kafka messages it couldn't read (`ingest_messages_skipped_total{reason}`) | Usually a message-format mismatch after a deploy; see "skipping" in its log |
+| `IngestionEventsLost` | jira-backend's reconciler repaired an item whose Kafka event was lost (re-sent it, or removed it from the index because it was deleted in jira). One alert per item for an hour: `ingestion_reconcile_repaired_item{space, issue, type, name, reason}` | Already repaired (no "resolved" email); look for Kafka publish failures in the jira-backend log |
+| `IngestionReconcileNotRunning` | the reconciler hasn't finished in 26 hours | Check the jira-backend log for `Ingestion reconcile failed` |
+
+Events can't be lost on the way to Kafka: jira-backend writes each one to the `ingestion_outbox`
+table in the same transaction as the change (a transactional outbox), and `IngestionOutboxRelay` sends
+them to Kafka in order, marking each one sent only once Kafka has it. While Kafka is down they wait
+there; the reconciler below is the safety net for anything that still goes wrong further on.
+
+The reconciler (`IngestionReconciler` in jira-backend) runs 10 minutes after startup and then daily,
+and publishes the event again for two kinds of item (`reason` on the metric):
+
+- `never_arrived`: issues, comments and attachments with neither a status row nor chunks
+  (`POST /ingestion/unindexed`).
+- `edit_lost`: comments edited after ingestion last handled them, i.e. the comment's `updated_at` is
+  newer than its status row's (`POST /ingestion/outdated`). Comments only: an issue's `updated_at`
+  also moves on a status change, which publishes nothing, so for issues a lost edit can't be told
+  apart from a status change.
+- `delete_lost`: what the index still holds (`POST /ingestion/indexed-ids`, paged) but jira-backend no
+  longer has. vectorization-service deletes it (`POST /ingestion/remove`), the same way a delete event
+  would, so Ask AI stops answering from deleted content.
+
+Items created or edited in the last 15 minutes are skipped (their event may still be in Kafka), and
+at most 500 are re-sent and 500 removed per run (the removal cap also stops a wrong read of the
+database from wiping the index). To run it now instead of waiting:
 
 ```bash
-# Slack: Apps -> Incoming Webhooks -> Add to a channel, copy the URL
-echo -n 'https://hooks.slack.com/services/...' > observability/alertmanager/slack_webhook_url
-docker restart orchestra-alertmanager
+curl -X POST localhost:8081/internal/ingestion/reconcile -H "X-Internal-Token: $INTERNAL_SERVICE_TOKEN"
 ```
 
-Without that file, alerts still show at `:9093`; only the Slack send fails (in the container log).
+### Getting alerts by email (Alertmanager)
+
+Prometheus only decides that an alert is firing. Alertmanager (`alertmanager/alertmanager.yml`) emails
+it: one email per alert name, repeated every 4 hours while it keeps firing (daily for
+`IngestionDocumentNeedsAttention`), a "resolved" email when it stops, and no warning when a critical
+alert for the same job is already firing. The text is `alertmanager/email.tmpl`, shared with AWS.
+
+Alerts that name one item each list them one per line, so an email reads like:
+
+```
+[WARNING] IngestionDocumentNeedsAttention (1 active, 1 resolved)
+Active (1):
+- DVQNOISEDL-2 · NIST.AI.100-2e2025.pdf · failed at chunk (ValueError)
+Resolved (1):
+- ST3-10 · broken-test.pdf · failed at parse (RuntimeError)
+```
+
+Items are named the way a person finds them, not by database id: a file by its name, an issue by its
+title, a comment by author, day and first words (`comment by Alice (Nov 1): "Checked again…"`).
+At most 50 are listed; the email then says how many there are in total.
+
+"Resolved" there means that document was fixed (re-uploaded, retried successfully or deleted), not just
+that a while passed without new failures.
+
+Locally the email goes to `oncall@example.com` through Mailpit, a fake mail server that keeps every
+message instead of delivering it: read them at http://localhost:8025. Nothing leaves the laptop.
+
+On AWS, Alertmanager runs as a sidecar in the Prometheus pod and publishes to the `orchestra-alerts`
+SNS topic (`infra/base/alerts.tf`), which emails the `alert_email` subscriber. SNS first emails that
+address a confirmation link; the default `oncall@example.com` can't receive it, so set a real address
+in `infra/base/terraform.tfvars` to actually get alerts.
+
 `ServiceDown` covers the case no other alert can: a service that stopped answering Prometheus at all.
 
 ## Redis metrics (`redis-exporter`)

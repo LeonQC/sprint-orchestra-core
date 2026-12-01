@@ -4,6 +4,7 @@ import com.jiraagentic.app.dto.CommentDto;
 import com.jiraagentic.app.dto.CreateIssueRequest;
 import com.jiraagentic.app.dto.IssueDto;
 import com.jiraagentic.app.dto.UpdateIssueRequest;
+import com.jiraagentic.app.ingestion.SourceName;
 import com.jiraagentic.app.entity.Issue;
 import com.jiraagentic.app.entity.Label;
 import com.jiraagentic.app.entity.Space;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -101,6 +103,8 @@ public class IssueService {
         Issue issue = new Issue();
         issue.setIssueKey(issueKey);
         issue.setSpace(space);
+        TextLimits.check("Title", req.getTitle(), TextLimits.MAX_TITLE_CHARS);
+        TextLimits.check("Description", req.getDescription(), TextLimits.MAX_TEXT_CHARS);
         issue.setTitle(req.getTitle());
         issue.setDescription(req.getDescription());
         issue.setIssueType(req.getIssueType() != null ? req.getIssueType() : "task");
@@ -169,6 +173,8 @@ public class IssueService {
         String oldLabels = labelNames(issue);
         Integer oldIssueOrder = issue.getIssueOrder();
 
+        TextLimits.check("Title", req.getTitle(), TextLimits.MAX_TITLE_CHARS);
+        TextLimits.check("Description", req.getDescription(), TextLimits.MAX_TEXT_CHARS);
         if (req.getTitle() != null) issue.setTitle(req.getTitle());
         if (req.getDescription() != null) issue.setDescription(req.getDescription());
         if (req.getIssueType() != null) {
@@ -266,6 +272,18 @@ public class IssueService {
             cascadeSprintToChildren(saved.getId(), saved.getSprint());
         }
         return toDto(issueRepository.findById(saved.getId()).orElse(saved));
+    }
+
+    /**
+     * Sends this issue's ingestion event again, for {@code IngestionReconciler} when the first one
+     * never reached the AI index. Published inside this transaction, so it goes out after commit
+     * exactly like a normal edit.
+     */
+    @Transactional
+    public Optional<SourceName> resendContentEvent(Long issueId) {
+        Optional<Issue> issue = issueRepository.findById(issueId);
+        issue.ifPresent(this::publishIssueContentChanged);
+        return issue.map(SourceName::of);
     }
 
     private void publishIssueContentChanged(Issue issue) {

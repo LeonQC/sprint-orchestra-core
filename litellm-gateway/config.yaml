@@ -128,7 +128,7 @@ litellm_settings:
   cache: true
   cache_params:
     type: redis
-    host: redis
+    host: os.environ/REDIS_HOST # `redis` in docker-compose; the ElastiCache endpoint on AWS (plus REDIS_SSL=True)
     port: 6379
     namespace: litellm.response_cache
     mode: default_off

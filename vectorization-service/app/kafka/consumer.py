@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -24,6 +25,7 @@ from app.models import (
     IssueIngestionMessage,
     SprintIngestionMessage,
 )
+from app.observability import INGEST_MESSAGES_SKIPPED_TOTAL, reset_request_id, set_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,14 @@ _POISON_ERRORS = (KeyError, TypeError, ValueError, ValidationError)
 
 # On a transient failure, wait this long before rewinding + re-consuming the same message.
 _RETRY_BACKOFF_SECONDS = 2.0
+
+
+def _request_id_from(record) -> str:
+    """jira-backend puts its request id in this header, so both services log the same id."""
+    for key, value in getattr(record, "headers", None) or ():
+        if key == "x-request-id" and value:
+            return value.decode("utf-8", errors="replace")[:64]
+    return uuid.uuid4().hex[:12]
 
 
 @dataclass
@@ -97,11 +107,19 @@ class IngestionConsumer:
 
     async def _process(self, record) -> bool:
         """Return True to commit (success or poison-skip); False to rewind and retry (transient)."""
+        token = set_request_id(_request_id_from(record))
+        try:
+            return await self._handle(record)
+        finally:
+            reset_request_id(token)
+
+    async def _handle(self, record) -> bool:
         try:
             payload = json.loads(record.value)
             event_type = payload.get("eventType", "")
         except (ValueError, AttributeError) as exc:
             self.stats.skipped_poison += 1
+            INGEST_MESSAGES_SKIPPED_TOTAL.labels("unparseable").inc()
             logger.warning("skipping unparseable message", extra={"error": str(exc), "offset": record.offset})
             return True
 
@@ -112,10 +130,12 @@ class IngestionConsumer:
                 self.stats.processed += 1
             else:
                 self.stats.skipped_poison += 1  # unknown event type
+                INGEST_MESSAGES_SKIPPED_TOTAL.labels("unknown_type").inc()
             return True
         except _POISON_ERRORS as exc:
             # Structural problem with the payload — retrying won't help. Skip so it doesn't wedge us.
             self.stats.skipped_poison += 1
+            INGEST_MESSAGES_SKIPPED_TOTAL.labels("malformed").inc()
             logger.warning("skipping malformed event", extra={"event_type": event_type, "error": str(exc)})
             return True
         except Exception as exc:  # noqa: BLE001 - transient (embedding API, DB down); rewind + retry

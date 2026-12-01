@@ -1,0 +1,43 @@
+# AWS copy of ../alertmanager/alertmanager.yml: same routing and email text (email.tmpl), but
+# publishes to the orchestra-alerts SNS topic (infra/base/alerts.tf), which emails its subscribers,
+# instead of to the laptop's Mailpit. Runs as a sidecar in the Prometheus pod; its AWS access comes
+# from the orchestra-alertmanager IRSA role (infra/runtime/irsa.tf). ${ACCOUNT_ID} is filled in by
+# scripts/aws/apply_monitoring.sh.
+templates:
+  - /etc/alertmanager/email.tmpl
+
+route:
+  receiver: email
+  group_by: [alertname, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [alertname="IngestionDocumentNeedsAttention"]
+      repeat_interval: 24h
+    - matchers: [alertname="IngestionEventsLost"]
+      receiver: email-no-resolved
+
+receivers:
+  - name: email
+    sns_configs:
+      - topic_arn: arn:aws:sns:us-east-1:${ACCOUNT_ID}:orchestra-alerts
+        sigv4:
+          region: us-east-1
+        send_resolved: true
+        # SNS uses this as the email subject.
+        subject: '{{ template "email.subject" . }}'
+        message: '{{ template "email.text" . }}'
+  - name: email-no-resolved
+    sns_configs:
+      - topic_arn: arn:aws:sns:us-east-1:${ACCOUNT_ID}:orchestra-alerts
+        sigv4:
+          region: us-east-1
+        send_resolved: false
+        subject: '{{ template "email.subject" . }}'
+        message: '{{ template "email.text" . }}'
+
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [job]

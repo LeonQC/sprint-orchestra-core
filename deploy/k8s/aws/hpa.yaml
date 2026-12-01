@@ -1,0 +1,37 @@
+# Adds pods when the average CPU stays above 70% of the request. Works because no service keeps
+# state in the pod: LangGraph state is in Postgres; cache, limits and sessions are in ElastiCache.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ai-service
+  namespace: orchestra
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: ai-service }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300 # 5 minutes of low load before removing a pod
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: jira-backend
+  namespace: orchestra
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: jira-backend }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300

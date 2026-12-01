@@ -56,7 +56,8 @@ re-embeds nothing.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/healthz` | Liveness, database ping, consumer status, OpenSearch `index_drift` |
+| GET | `/healthz` | Readiness: database ping, consumer status, OpenSearch `index_drift` |
+| GET | `/healthz/live` | Liveness: 503 once the Kafka consumer loop has died, so Kubernetes restarts the pod |
 | GET | `/stats` | Processed / skipped / failed counters, vector count, `vlm_retry_pending` |
 | GET | `/metrics` | Prometheus metrics |
 | POST | `/search` | `{query, space_ids, limit, mode}` → ranked chunks with citation metadata |
@@ -69,6 +70,10 @@ re-embeds nothing.
 | POST | `/sprints/query` | Exact, space-scoped sprint state and counts |
 | GET | `/index/watermark` | Opaque freshness token per space (see below) |
 | GET | `/ingestion/health` | Per-state document counts and how many need attention |
+| POST | `/ingestion/unindexed` | `{source_type, source_ids}` → the ids with no status row and no chunks (lost Kafka events). Called by jira-backend's `IngestionReconciler` |
+| POST | `/ingestion/outdated` | `{source_type: "comment", sources: [{source_id, updated_at}]}` → the comments edited after their status row was last written (lost edit event). Also for the reconciler |
+| POST | `/ingestion/indexed-ids` | `{source_type, after_id, limit}` → one page of the ids ingestion holds (chunks or a live status row). For the reconciler's delete check |
+| POST | `/ingestion/remove` | `{source_type, source_ids}` → deletes them as a delete event would, and says what each was. For sources already deleted in jira-backend |
 | POST | `/ingestion/status` | Per-document status: state, stage, error, timings, attempts |
 
 All endpoints are internal; keep them on the private network.
@@ -209,8 +214,8 @@ VEC_PG_DSN=postgresql://rag:rag123@localhost:5432/pocdb
 ```
 
 New volumes get the schema from `schema/rag_schema.sql` and the role from
-`docker/postgres/010_init_rag.sql`. On RDS, run `python -m scripts.bootstrap_rag` with
-deployment-only credentials before starting workers.
+`docker/postgres/010_init_rag.sql`. On RDS, `scripts/aws/db_setup.sh` does the same with
+`infra/db/rag_role.sql`, as the RDS admin, before any worker starts.
 
 ## Index freshness token (`GET /index/watermark`)
 

@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vectorization-service
+  namespace: orchestra
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::${ACCOUNT_ID}:role/orchestra-vectorization-service # IRSA: read attachments
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vectorization-service
+  namespace: orchestra
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: vectorization-service }
+  template:
+    metadata:
+      labels: { app: vectorization-service }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8100"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: vectorization-service
+      containers:
+        - name: vectorization-service
+          image: ${ECR_REGISTRY}/vectorization-service:${IMAGE_TAG}
+          ports: [{ containerPort: 8100 }]
+          resources:
+            # Docling, EasyOCR and the reranker model all load into memory.
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { memory: 4Gi }
+          env:
+            - { name: VEC_ENVIRONMENT, value: production }
+            - name: RDS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: RDS_HOST } }
+            - name: DB_RAG_PASSWORD
+              valueFrom: { secretKeyRef: { name: vectorization-service, key: DB_RAG_PASSWORD } }
+            # The restricted `rag` role: the rag schema only, no business tables.
+            - { name: VEC_PG_DSN, value: "postgresql://rag:$(DB_RAG_PASSWORD)@$(RDS_HOST):5432/pocdb?sslmode=require" }
+            - name: VEC_OPENSEARCH_URL
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: OPENSEARCH_URL } }
+            - { name: VEC_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: VEC_JIRA_BACKEND_URL, value: "http://jira-backend:8081" }
+            - { name: VEC_OPENAI_BASE_URL, value: "http://litellm:4000" }
+            - { name: VEC_VLM_OPENAI_BASE_URL, value: "http://litellm:4000" }
+            - { name: VEC_CONTEXTUAL_OPENAI_BASE_URL, value: "http://litellm:4000" }
+            # Empty endpoint and keys = real S3 with the IRSA role.
+            - { name: VEC_S3_ENDPOINT, value: "" }
+            - { name: VEC_S3_ACCESS_KEY, value: "" }
+            - { name: VEC_S3_SECRET_KEY, value: "" }
+            - { name: VEC_TRACING_ENABLED, value: "true" }
+            - { name: VEC_TRACING_COLLECTOR_ENDPOINT, value: "http://phoenix.monitoring:4317" }
+            - { name: VEC_TRACING_SERVICE_NAME, value: vectorization-service }
+            # The same values as the local vectorization-service/.env the evals ran with. The embedding
+            # model must match the one that built the vectors in rag.chunks, or retrieval breaks silently.
+            - { name: VEC_KAFKA_CONSUME_ATTACHMENTS, value: "true" }
+            - { name: VEC_EMBEDDING_PROVIDER, value: openai }
+            - { name: VEC_EMBEDDING_MODEL, value: openai-embedding-3-small }
+            - { name: VEC_EMBEDDING_DIM, value: "1024" }
+            - { name: VEC_EMBEDDING_TRUNCATE_DIM, value: "1024" }
+            - { name: VEC_DOCLING_DO_OCR, value: "true" }
+            - { name: VEC_DOCLING_DO_TABLE_STRUCTURE, value: "true" }
+            - { name: VEC_DOCLING_OCR_ENGINE, value: easyocr }
+            - { name: VEC_DOCLING_TABLE_MODE, value: fast }
+            - { name: VEC_VLM_OCR_ENABLED, value: "true" }
+            - { name: VEC_VLM_PROVIDER, value: openai_compatible }
+            - { name: VEC_VLM_OPENAI_MODEL, value: gemini-vlm }
+            - { name: VEC_VLM_REASONING_EFFORT, value: low }
+            - { name: VEC_VLM_PDF_ENABLED, value: "false" }
+            - { name: VEC_VLM_PDF_SPARSE_COLUMN_DETECTION_ENABLED, value: "true" }
+            - { name: VEC_CONTEXTUAL_RETRIEVAL_ENABLED, value: "false" }
+            - { name: VEC_RERANK_ENABLED, value: "true" }
+            - { name: VEC_RERANK_MODEL, value: cross-encoder/ms-marco-MiniLM-L-6-v2 }
+            - { name: VEC_RERANK_CANDIDATE_POOL, value: "100" }
+            - { name: VEC_LOG_JSON, value: "true" }
+          envFrom:
+            # VEC_OPENAI_API_KEY, VEC_VLM_OPENAI_API_KEY, VEC_CONTEXTUAL_OPENAI_API_KEY, VEC_INTERNAL_SERVICE_TOKEN
+            - secretRef: { name: vectorization-service }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8100 }
+            # The first start downloads the reranker and OCR models (through the NAT gateway).
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          # Gives that slow first start up to 10 minutes before the liveness probe below counts.
+          startupProbe:
+            httpGet: { path: /healthz/live, port: 8100 }
+            periodSeconds: 10
+            failureThreshold: 60
+          # 503 once the Kafka consumer loop has died (search still works, so readiness stays up):
+          # a restart is what brings ingestion back.
+          livenessProbe:
+            httpGet: { path: /healthz/live, port: 8100 }
+            periodSeconds: 30
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vectorization-service
+  namespace: orchestra
+spec:
+  selector: { app: vectorization-service }
+  ports: [{ port: 8100, targetPort: 8100 }]

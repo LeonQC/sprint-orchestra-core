@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: orchestra
+spec:
+  # No `replicas:` here: the HPA owns the count.
+  selector:
+    matchLabels: { app: ai-service }
+  template:
+    metadata:
+      labels: { app: ai-service }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8200"
+        prometheus.io/path: /metrics
+    spec:
+      # Longer than the 300 s deregistration delay, so a running answer stream can finish.
+      terminationGracePeriodSeconds: 320
+      containers:
+        - name: ai-service
+          image: ${ECR_REGISTRY}/ai-service:${IMAGE_TAG}
+          ports: [{ containerPort: 8200 }]
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1Gi }
+          env:
+            # Startup fails if any credential still has its local default.
+            - { name: AI_ENVIRONMENT, value: production }
+            - { name: AI_CORS_ALLOWED_ORIGINS, value: "${FRONTEND_ORIGIN}" }
+            - { name: AI_JIRA_BACKEND_URL, value: "http://jira-backend:8081" }
+            - { name: AI_JWT_JWKS_URL, value: "http://jira-backend:8081/.well-known/jwks.json" }
+            - { name: AI_VECTORIZATION_SERVICE_URL, value: "http://vectorization-service:8100" }
+            - { name: AI_OPENAI_BASE_URL, value: "http://litellm:4000" }
+            - { name: AI_ROUTER_OPENAI_BASE_URL, value: "http://litellm:4000" }
+            - name: REDIS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: REDIS_HOST } }
+            - { name: AI_REDIS_URL, value: "rediss://$(REDIS_HOST):6379/0" }
+            - name: RDS_HOST
+              valueFrom: { configMapKeyRef: { name: aws-endpoints, key: RDS_HOST } }
+            - name: DB_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: ai-service, key: DB_APP_PASSWORD } }
+            - name: AI_EPIC_ROLLOUT_CHECKPOINT_DB_URL
+              value: "postgresql://poc:$(DB_APP_PASSWORD)@$(RDS_HOST):5432/pocdb?sslmode=require"
+            - name: AI_SPRINT_RECOVERY_CHECKPOINT_DB_URL
+              value: "postgresql://poc:$(DB_APP_PASSWORD)@$(RDS_HOST):5432/pocdb?sslmode=require"
+            - { name: AI_PHOENIX_ENABLED, value: "true" }
+            - { name: AI_PHOENIX_COLLECTOR_ENDPOINT, value: "http://phoenix.monitoring:4317" }
+            - { name: AI_LANGFUSE_ENABLED, value: "true" }
+            - { name: AI_LANGFUSE_BASE_URL, value: "https://us.cloud.langfuse.com" }
+            # The same values as the local ai-service/.env the evals ran with.
+            - { name: AI_LLM_PROVIDER, value: openai_compatible }
+            - { name: AI_AGENT_MODEL, value: openai-production }
+            - { name: AI_ROUTER_LLM_PROVIDER, value: inherit }
+            - { name: AI_MAX_TOOL_ITERATIONS, value: "4" }
+            - { name: AI_RETRIEVAL_TOP_K, value: "10" }
+            - { name: AI_LLM_REQUEST_TIMEOUT_SECONDS, value: "300" }
+            - { name: AI_LOG_JSON, value: "true" }
+          envFrom:
+            # AI_OPENAI_API_KEY, AI_ROUTER_OPENAI_API_KEY, AI_INTERNAL_SERVICE_TOKEN, AI_LANGFUSE_*_KEY
+            - secretRef: { name: ai-service }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8200 }
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              sleep: { seconds: 15 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-service
+  namespace: orchestra
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+spec:
+  selector: { app: ai-service }
+  ports: [{ port: 8200, targetPort: 8200 }]

@@ -23,10 +23,11 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
 
-  # Sends Prometheus's firing alerts to Slack (see alertmanager/alertmanager.yml). UI at :9093.
+  # Emails Prometheus's firing alerts (see alertmanager/alertmanager.yml). UI at :9093.
   alertmanager:
     image: prom/alertmanager:v0.27.0
     container_name: orchestra-alertmanager
+    depends_on: [mailpit]
     ports:
       - "9093:9093"
     volumes:
@@ -35,6 +36,13 @@ services:
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+
+  # Fake mail server: keeps the alert emails instead of sending them. Inbox at :8025.
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    container_name: orchestra-mailpit
+    ports:
+      - "8025:8025"
 
   grafana:
     image: grafana/grafana:11.4.0

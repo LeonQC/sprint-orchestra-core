@@ -25,8 +25,15 @@ class UserServiceTest {
 
     @Mock UserRepository userRepository;
 
+    private static final String PUBLIC_PASSWORD = "Blue-Kite-2026-xyz";
+
     private UserService service() {
-        return new UserService(userRepository, encoder);
+        return new UserService(userRepository, encoder, "", true);
+    }
+
+    // What AWS runs: buttons off, shared password from the secret store.
+    private UserService publicService() {
+        return new UserService(userRepository, encoder, PUBLIC_PASSWORD, false);
     }
 
     private User userWithPassword(String stored) {
@@ -79,5 +86,40 @@ class UserServiceTest {
         User saved = service().create(req);
         assertThat(saved.getPassword()).startsWith("$2a$").isNotEqualTo("123");
         assertThat(encoder.matches("123", saved.getPassword())).isTrue();
+    }
+
+    @Test
+    void publicDeploymentRejects123EvenWhenTheStoredHashIs123() {
+        // A seed script that runs after startup writes bcrypt("123"); it must not reopen the door.
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(userWithPassword(encoder.encode("123"))));
+        assertThatThrownBy(() -> publicService().authenticate("alice", "123"))
+                .hasMessage("Invalid username or password");
+    }
+
+    @Test
+    void publicDeploymentAcceptsTheSecretPassword() {
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(userWithPassword(encoder.encode("123"))));
+        assertThat(publicService().authenticate("alice", PUBLIC_PASSWORD).getUsername()).isEqualTo("alice");
+    }
+
+    @Test
+    void publicDeploymentStillBlocksGithubOnlyAccounts() {
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(userWithPassword(null)));
+        assertThatThrownBy(() -> publicService().authenticate("alice", PUBLIC_PASSWORD))
+                .hasMessage("This account uses GitHub sign-in");
+    }
+
+    @Test
+    void refusesToStartWithButtonsOffAndNoPassword() {
+        assertThatThrownBy(() -> new UserService(userRepository, encoder, "", false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_AUTH_DEMO_PASSWORD");
+    }
+
+    @Test
+    void refusesAShortDemoPassword() {
+        assertThatThrownBy(() -> new UserService(userRepository, encoder, "short", false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("at least 12");
     }
 }
