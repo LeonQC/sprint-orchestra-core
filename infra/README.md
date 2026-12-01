@@ -20,10 +20,32 @@ and the rest of its setup, is in [sprint-orchestra-studio's docs/DEPLOYMENT.md](
 | `deploy/k8s/aws/` | The app: services, Kafka, LiteLLM, ExternalSecrets, HPAs, Ingress | Every deploy |
 | `deploy/k8s/monitoring/` | Prometheus (+ Alertmanager sidecar that emails alerts via SNS), Grafana, Phoenix, redis-exporter | `up` |
 | `scripts/aws/` | `up`, `down`, `pause`, `resume`, `apply_app`, `dns`, ... | |
-| `.github/workflows/` | `infra.yml` (button: up/pause/resume/down), `deploy.yml` (after CI), `still-running.yml` (fails every night while an environment exists, so GitHub emails you) | |
+| `.github/workflows/` | `infra.yml` (button: up/pause/resume/down), `deploy.yml` (by hand), `still-running.yml` (fails every night while an environment exists, so GitHub emails you) | |
 
 Each stack has its own state file in the bucket (`base/terraform.tfstate`,
 `runtime/terraform.tfstate`), so destroying the runtime stack never touches the base stack.
+
+## Where deploys run: your own fork
+
+Code changes go to the shared repo through pull requests as usual. Deploys run only in your own
+GitHub fork, with your fork's variables and secrets and your AWS account:
+
+```
+feature branch ──PR──> shared repo master        CI only; no AWS variables there, so every
+                                                  AWS workflow skips (green)
+        └── push ──> your fork (feat/* or master) CI, then Run workflow by hand ──> your AWS
+```
+
+- The AWS roles trust only `repo:<github_owner>/<repo>` (your fork, from `github_owner` in
+  `infra/base/terraform.tfvars`). The shared repo, or anyone else's fork, can't use them even if it
+  has the same workflow files.
+- All the GitHub variables and the one secret below are set **in your fork only**.
+- After a pull request is merged into the shared repo, bring your fork's `master` up to date
+  (GitHub: your fork -> **Sync fork**, or `git pull upstream master && git push origin master`),
+  then deploy `master` from your fork.
+- To try a branch before its pull request is merged, push it to your fork as `feat/<name>` and
+  deploy that branch. The roles accept only `master` and `feat/*`.
+- Nothing deploys on a push or a merge, in any repo. Every deploy is a Run workflow click.
 
 ## First time (once per AWS account)
 
@@ -100,7 +122,7 @@ aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
    ```
    A database password must also be changed on the role itself (`ALTER ROLE`), not only in the secret.
 
-4. **GitHub** (the repo): Settings -> Secrets and variables -> Actions. After this, every `up`,
+4. **GitHub** (your fork, not the shared repo): Settings -> Secrets and variables -> Actions. After this, every `up`,
    deploy and `down` runs on GitHub; the laptop isn't needed again.
 
    | Name | Kind | Value | Where it comes from |
@@ -118,7 +140,7 @@ aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
    `deploy.yml` checks `vars.AWS_DEPLOY_ROLE_ARN` in a job `if:`, where GitHub doesn't allow
    secrets. Secrets are also masked in logs, which would hide the account id in every line.
 
-5. **GitHub settings** (the repo, once; nothing here is in a file, it's all clicks):
+5. **GitHub settings** (your fork, once; nothing here is in a file, it's all clicks):
    1. **Actions** tab -> "I understand my workflows, go ahead and enable them" (forks start with
       Actions off).
    2. **Settings -> Actions -> General**:
@@ -129,11 +151,11 @@ aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
       - **Required reviewers**: tick it, add yourself, Save protection rules. Every `infra` run
         then waits for your Approve; only a job that waited there can use the `github-infra` role.
       - **Deployment branches and tags**: Selected branches and tags -> add `master` and `feat/*`.
-   4. Put `.github/workflows/deploy.yml` and `infra.yml` on the repo's `master` (push or merge
-      there; the teacher's repo isn't involved). GitHub runs "after CI" workflows only from the
-      default branch's copy, so automatic deploys of `feat/*` start working after this.
+   4. Put `.github/workflows/deploy.yml` and `infra.yml` on your fork's `master` (push, or Sync
+      fork after the shared repo has them). GitHub shows the Run workflow button only for
+      workflows on the default branch.
 
-   Until `AWS_DEPLOY_ROLE_ARN` exists, `deploy.yml` skips itself, so pushes stay green.
+   Until `AWS_DEPLOY_ROLE_ARN` exists, `deploy.yml` and `still-running.yml` skip themselves.
 
 Steps 1-3 run on your laptop, once. Step 2's inputs (`infra/base/terraform.tfvars`: domain, GitHub
 user name, budget email) aren't secrets and stay on the laptop; its outputs go to GitHub (step 4).
@@ -157,13 +179,13 @@ Not needed if you use the GitHub button.
 | Do | GitHub (normal way) | Laptop (alternative) |
 |---|---|---|
 | Create (~20-30 min) and deploy that branch | Actions -> infra -> Run workflow -> `up` -> approve | `API_DOMAIN=... FRONTEND_ORIGIN=... scripts/aws/up.sh` |
-| Deploy a commit | automatic after CI passes on `master` / `feat/**` | `scripts/aws/apply_app.sh <sha>` then `scripts/aws/dns.sh point` |
+| Deploy a commit (after its CI passed) | Actions -> deploy -> Run workflow -> pick `master` or a `feat/*` branch | `scripts/aws/apply_app.sh <sha>` then `scripts/aws/dns.sh point` |
 | Overnight | infra -> `pause` / `resume` | `scripts/aws/pause.sh` / `resume.sh` |
 | Done for days | infra -> `down` (RDS snapshot first) | `scripts/aws/down.sh` |
 
-How the two workflows relate: `infra` only ever starts when you press it. `deploy` starts after
-CI passes on a push to `master` / `feat/**`, when you press it, or as the last step of `infra up`
-(never after `pause`, `resume` or `down`). When no environment exists, or it is paused, `deploy`
+How the two workflows relate: `infra` only ever starts when you press it. `deploy` starts only when
+you press it, or as the last step of `infra up` (never after `pause`, `resume` or `down`); a push
+or a merge never deploys. When no environment exists, or it is paused, `deploy`
 skips itself; a commit already in ECR is deployed without building it again. The
 `infra` job and the `deploy` job share one concurrency group, so they never change the environment
 at the same time; one waits for the other. GitHub keeps only one waiting run per group, so if a

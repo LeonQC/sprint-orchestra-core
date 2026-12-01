@@ -1,12 +1,12 @@
 name: deploy
 
-# Puts a commit on the running AWS environment after CI has passed on it. Skips (green) when no
-# environment is running, and when the repo has no AWS set up yet (no AWS_DEPLOY_ROLE_ARN variable).
+# Puts a commit on the running AWS environment. Only by hand (Actions -> deploy -> Run workflow ->
+# pick the branch), or at the end of `infra up`: nothing deploys on a push or a merge, so nothing
+# reaches AWS before you decide it's ready. Wait for CI to pass on the commit first; this doesn't
+# run the tests again.
+# Skips (green) when no environment is running, and when the repo has no AWS set up yet (no
+# AWS_DEPLOY_ROLE_ARN variable).
 on:
-  workflow_run: # after CI, so a failing test never reaches AWS
-    workflows: [CI]
-    types: [completed]
-    branches: [master, "feat/**"]
   workflow_dispatch: # by hand
   workflow_call: # what `infra up` calls at the end
 
@@ -17,20 +17,11 @@ permissions:
 env:
   AWS_REGION: us-east-1
   CLUSTER: orchestra
-  # workflow_run: the commit CI tested, not whatever the branch points at now.
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SHA: ${{ github.sha }}
 
 jobs:
   check:
-    # After CI, only a push to this repo counts. CI also runs for pull requests, including ones from
-    # other people's forks, and workflow_run's `branches` filter matches only the branch NAME: a fork
-    # PR from a branch called feat/x would otherwise deploy the stranger's code with this repo's role.
-    if: >-
-      vars.AWS_DEPLOY_ROLE_ARN != '' &&
-      (github.event_name != 'workflow_run' || (
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     outputs:
       up: ${{ steps.cluster.outputs.up }}

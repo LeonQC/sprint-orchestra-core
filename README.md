@@ -80,7 +80,7 @@ read the source through jira-backend, while semantic search uses `rag.chunks`.
 | `scripts/` | Local stack, test and eval orchestration; `scripts/aws/` creates, deploys to and destroys the AWS environment |
 | `infra/` | Terraform for AWS (EKS on Fargate, RDS, OpenSearch, ElastiCache, WAF, GitHub OIDC roles) and the one-time database setup |
 | `deploy/k8s/` | Kubernetes manifests for the services and the monitoring stack on EKS |
-| `.github/workflows/` | CI on every push; `infra` (create / pause / resume / destroy, by hand) and `deploy` (after CI) for AWS |
+| `.github/workflows/` | CI on every push; `infra` (create / pause / resume / destroy, by hand) and `deploy` (by hand) for AWS |
 
 Important documents:
 
