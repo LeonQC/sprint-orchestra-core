@@ -220,6 +220,17 @@ data "aws_iam_policy_document" "github_infra" {
       ]
     }
   }
+  statement {
+    # Before creating one, EKS checks whether the service-linked role already exists as the caller
+    # (CreateFargateProfile fails with "missing permissions for 'iam:GetRole'" without this). While
+    # the role doesn't exist yet, IAM checks the name without its path, hence the second ARN.
+    sid     = "ReadServiceLinkedRoles"
+    actions = ["iam:GetRole"]
+    resources = [
+      "arn:aws:iam::${local.account_id}:role/aws-service-role/*",
+      "arn:aws:iam::${local.account_id}:role/AWSServiceRoleFor*",
+    ]
+  }
 
   # --- Secrets ---
   statement {
