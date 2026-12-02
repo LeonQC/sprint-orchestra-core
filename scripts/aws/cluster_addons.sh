@@ -28,8 +28,12 @@ helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-contro
   --wait --timeout 10m
 
 # --wait matters: until its webhook answers, creating an ExternalSecret fails.
+# webhook.port: the chart's default 10250 is the kubelet's port, and on Fargate every pod has its own
+# kubelet on its own IP, so the API server reached the kubelet instead ("certificate is valid for
+# fargate-ip-..., not external-secrets-webhook.external-secrets.svc").
 helm upgrade --install external-secrets external-secrets/external-secrets \
   --version "$ESO_CHART_VERSION" -n external-secrets --create-namespace \
+  --set webhook.port=9443 \
   --set serviceAccount.name=external-secrets \
   --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"="$(tf_output runtime eso_role_arn)" \
   --wait --timeout 10m
