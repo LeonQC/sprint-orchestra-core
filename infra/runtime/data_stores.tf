@@ -102,6 +102,19 @@ resource "aws_elasticache_replication_group" "cache" {
   automatic_failover_enabled = false
   subnet_group_name          = aws_elasticache_subnet_group.main.name
   security_group_ids         = [aws_security_group.cache.id]
+  parameter_group_name       = aws_elasticache_parameter_group.cache.name
+  apply_immediately          = true
   transit_encryption_enabled = true # clients connect with TLS (rediss://)
   at_rest_encryption_enabled = true
+}
+
+# Vector search (the Ask AI semantic cache's FT.CREATE) is refused on a t4g node until this much
+# memory is held back: "please configure memory reserve to 50% on a micro instance or 30% on a small".
+resource "aws_elasticache_parameter_group" "cache" {
+  name   = "orchestra-valkey9"
+  family = "valkey9"
+  parameter {
+    name  = "reserved-memory-percent"
+    value = "30"
+  }
 }
