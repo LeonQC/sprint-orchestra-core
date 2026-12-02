@@ -21,16 +21,19 @@ env:
 
 jobs:
   check:
+    name: Check that an environment is running
     if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     outputs:
       up: ${{ steps.cluster.outputs.up }}
     steps:
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - name: Sign in to AWS (github-deploy role)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - id: cluster
+      - name: Is the cluster up and not paused?
+        id: cluster
         run: |
           if ! aws eks describe-cluster --name "$CLUSTER" >/dev/null 2>&1; then
             echo "::notice::No environment is running, so nothing was deployed. Start one with the infra workflow."
@@ -50,6 +53,7 @@ jobs:
           esac
 
   deploy:
+    name: Build and deploy the backend
     needs: check
     if: needs.check.outputs.up == 'true'
     runs-on: ubuntu-latest
@@ -61,18 +65,21 @@ jobs:
       group: aws-environment
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Get the code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
           persist-credentials: false # the scripts below never need git push rights
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - name: Sign in to AWS (github-deploy role)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - id: ecr
+      - name: Sign in to ECR (the image registry)
+        id: ecr
         uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
 
-      - name: Build and push the images
+      - name: Build the three images and push them to ECR
         env:
           REG: ${{ steps.ecr.outputs.registry }}
         run: |
@@ -91,12 +98,12 @@ jobs:
             docker push "$REG/$svc:$SHA"
           done
 
-      - name: Apply the manifests
+      - name: Start the new version on EKS
         run: |
           aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
           scripts/aws/apply_app.sh "$SHA"
 
-      - name: Point api.<domain> at the ALB
+      - name: Point api.<domain> at the load balancer (Cloudflare)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
@@ -108,7 +115,7 @@ jobs:
           aws elbv2 wait load-balancer-available --names orchestra-public
           scripts/aws/dns.sh point
 
-      - name: Smoke test
+      - name: "Smoke test: https://api.<domain> answers"
         env:
           API: https://${{ vars.API_DOMAIN }}
           WEB: ${{ vars.FRONTEND_ORIGIN }}
