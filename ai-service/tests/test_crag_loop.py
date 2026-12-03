@@ -1036,12 +1036,10 @@ async def test_system_prompt_carries_current_time_for_relative_time_questions():
     m = re.search(r"current UTC time is (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)", captured["system"])
     assert m, "system prompt is missing the current-time stamp"
     stamped = datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    # Fresh (within one 5-minute rounding window of now) — built at ask() time, not a stale constant.
-    assert 0 <= (datetime.now(timezone.utc) - stamped).total_seconds() < 300
-    # Rounded to a 5-minute mark, not second-precision — a prompt-caching requirement (see
-    # _current_time_for_prompt's docstring): the stamp must repeat across calls within the same
-    # window, or the "identical prefix" a cache hit needs never occurs.
-    assert stamped.second == 0 and stamped.minute % 5 == 0
+    # Fresh and exact: a rounded-down time made "created in the last 5 minutes" miss a new issue.
+    assert 0 <= (datetime.now(timezone.utc) - stamped).total_seconds() < 5
+    # Last in the prompt, so the long text above it stays identical across requests (prompt cache).
+    assert captured["system"].rstrip().splitlines()[-1].startswith("The current UTC time is")
     assert captured["tools"] == [
         "search_knowledge_base", "query_issues", "query_sprints", "get_issue_history",
         "get_issue_comments", "get_issue_details", "get_issue_attachments", "get_section",
@@ -2722,3 +2720,16 @@ async def test_each_turn_starts_with_its_own_evidence():
 
     assert result.text == ABSTENTION_PHRASE
 
+
+
+async def test_query_issues_rows_show_created_at():
+    # The model said "no created_at" for ATC-104 because each row printed only updated=.
+    result_data = IssueQueryResult(
+        total_count=1, counts_by_type={}, counts_by_status={},
+        issues=[{"issue_key": "ATC-104", "issue_type": "task", "status": "planned",
+                 "created_at": "2026-12-03T01:55:34Z", "updated_at": "2026-12-03T01:55:34Z",
+                 "title": "Complete OWASP Top 10 review before public beta"}],
+    )
+    rendered = _format_issue_query(result_data, {"issue_keys": ["ATC-104"]})
+
+    assert "created=2026-12-03T01:55:34Z" in rendered

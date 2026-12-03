@@ -730,7 +730,7 @@ def test_picture_only_page_is_recovered_from_raw_cells(monkeypatch):
         def pages(self):
             return self._pages_map
 
-        def export_to_markdown(self, page_no=None):
+        def export_to_markdown(self, page_no=None, **_):
             return self._markdown[page_no]
 
     class _FakeResult:
@@ -770,7 +770,7 @@ def test_mixed_page_with_a_small_real_fragment_still_recovers(monkeypatch):
         def pages(self):
             return self._pages_map
 
-        def export_to_markdown(self, page_no=None):
+        def export_to_markdown(self, page_no=None, **_):
             return self._markdown[page_no]
 
     class _FakeResult:
@@ -807,7 +807,7 @@ def test_a_genuinely_complete_export_is_not_overwritten_by_recovery(monkeypatch)
         def pages(self):
             return self._pages_map
 
-        def export_to_markdown(self, page_no=None):
+        def export_to_markdown(self, page_no=None, **_):
             return self._markdown[page_no]
 
     class _FakeResult:
@@ -997,3 +997,26 @@ def test_office_zip_is_reordered_so_its_format_can_be_sniffed():
     assert zipfile.ZipFile(io.BytesIO(fixed)).namelist()[0] == "[Content_Types].xml"
     assert filetype.guess_mime(fixed) == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     assert _content_types_first(b"not a zip") == b"not a zip"
+
+
+def test_pdf_export_keeps_text_inside_picture_regions_when_asked(monkeypatch):
+    # OWASP Top 10's risk header box is labelled "picture"; its text ("191 days") only appears when
+    # the export walks into pictures.
+    class _FakeDocument:
+        pages = {1: object()}
+
+        def export_to_markdown(self, page_no=None, traverse_pictures=False):
+            body = "## A10 Insufficient Logging"
+            return body + ("\n\nIn 2016, identifying a breach took 191 days." if traverse_pictures else "")
+
+    result = type("R", (), {"document": _FakeDocument(), "pages": []})()
+    monkeypatch.setattr(
+        "app.ingest.docling_parser._build_converter",
+        lambda *a, **k: type("C", (), {"convert": lambda self, source: result})(),
+    )
+    from app.ingest.docling_parser import _convert_pdf_sections_sync
+
+    on = _convert_pdf_sections_sync(b"pdf", "owasp.pdf", True, True, traverse_pictures=True)
+    off = _convert_pdf_sections_sync(b"pdf", "owasp.pdf", True, True, traverse_pictures=False)
+    assert "191 days" in on[0].content
+    assert "191 days" not in off[0].content

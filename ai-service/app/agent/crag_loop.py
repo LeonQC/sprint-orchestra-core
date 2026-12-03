@@ -598,15 +598,13 @@ _CAPABILITY_ROUTER_TOOL = {
 
 
 def _current_time_for_prompt() -> str:
-    """Current UTC time, rounded down to 5 minutes.
+    """Current UTC time to the second.
 
-    A prompt that changes every second never hits the prompt cache. 5 minutes matches Anthropic's
-    default cache TTL, so calls in that window share one cache entry. Costs at most 5 minutes of
-    drift on "just now"-style questions.
+    It sits at the end of the system prompt, so prompt caching still reuses everything before it.
+    It used to be rounded down to 5 minutes and placed near the top; the model then used e.g. 01:55
+    as created_before at 01:58 and missed an issue created at 01:55:34.
     """
-    now = datetime.now(timezone.utc)
-    rounded = now.replace(minute=(now.minute // 5) * 5, second=0, microsecond=0)
-    return rounded.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 _HISTORY_INTENT_RE = re.compile(
@@ -2396,7 +2394,7 @@ def _format_issue_query(result: IssueQueryResult, filters: dict) -> str:
                 f"points={points if points is not None else '(unestimated)'} "
                 f"sprint={it.get('sprint_name') or '(backlog)'} "
                 f"parent_key={it.get('parent_key') or '(none)'} "
-                f"updated={it.get('updated_at')} — {it.get('title')}"
+                f"created={it.get('created_at')} updated={it.get('updated_at')} — {it.get('title')}"
             )
     return "\n".join(lines)
 
