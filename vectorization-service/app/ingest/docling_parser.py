@@ -342,13 +342,17 @@ def _picture_cluster_recovered_text(result, min_recovered_chars: int = 20) -> di
 
 def _convert_pdf_sections_sync(
     data: bytes, filename: str, do_ocr: bool, do_tables: bool, ocr_min_confidence: float = 1.0,
-    ocr_engine: str = "default", table_mode: str = "fast",
+    ocr_engine: str = "default", table_mode: str = "fast", traverse_pictures: bool = False,
 ) -> list[ParsedAttachmentSection]:
     """Export Docling PDF output page by page when it has a page map.
 
     Keeps 1-based page numbers for chunks. Without a page map, return one unpaged section rather than
     guess. `ocr_min_confidence` defaults to 1.0 for callers that don't need the OCR signal; real
     callers pass `settings.ocr_min_confidence`.
+
+    `traverse_pictures` keeps text Docling found inside a region it labelled "picture". Without it,
+    a coloured box with real text (OWASP Top 10's risk header on 10 pages, ~1,000 chars each) was
+    exported as nothing.
     """
     from docling.datamodel.base_models import DocumentStream
 
@@ -362,7 +366,9 @@ def _convert_pdf_sections_sync(
     if page_numbers:
         sections = []
         for page_number in page_numbers:
-            content = document.export_to_markdown(page_no=page_number).strip()
+            content = document.export_to_markdown(
+                page_no=page_number, traverse_pictures=traverse_pictures
+            ).strip()
             recovered = False
             candidate = recovered_text.get(page_number)
             if candidate:
@@ -396,7 +402,7 @@ def _convert_pdf_sections_sync(
                 )
         if sections:
             return sections
-    content = document.export_to_markdown().strip()
+    content = document.export_to_markdown(traverse_pictures=traverse_pictures).strip()
     return [ParsedAttachmentSection(content=content)] if content else []
 
 
@@ -856,6 +862,7 @@ async def _parse_pdf_sections(
             settings.ocr_min_confidence,
             settings.docling_ocr_engine,
             settings.docling_table_mode,
+            settings.docling_traverse_pictures,
         )
     except ImportError:
         # VLM page rendering is independently useful for image-only PDFs even if Docling was not

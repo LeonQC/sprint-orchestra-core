@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     docling_ocr_engine: str = "easyocr"  # default | easyocr | tesseract | rapidocr
     # "accurate" made no difference on that fixture (23 vs 23) and costs ~25% more parse time.
     docling_table_mode: str = "fast"  # fast | accurate
+    # Keep text inside regions Docling labels "picture" (PDF only). Off, the coloured risk-header box
+    # on OWASP Top 10 pages was dropped, including the answer "191 days".
+    docling_traverse_pictures: bool = True
 
     # --- VLM fallback (app/ingest/vlm_describer.py) ---
     # The OCR threshold can only turn a wrong value into a missing one; a vision model can actually
