@@ -22,26 +22,6 @@ public class SpaceService {
     private final UserGroupRepository userGroupRepository;
     private final UserRepository userRepository;
 
-    /** List spaces for {@code GET /api/spaces}: optional {@code userId} narrows to spaces the user can see. */
-    public List<SpaceDto> listSpaces(Long userId) {
-        if (userId != null) {
-            return findByUser(userId);
-        }
-        return findAll();
-    }
-
-    public List<SpaceDto> findAll() {
-        List<Space> spaces = spaceRepository.findAllByDeletedAtIsNullOrderByIdAsc();
-        if (spaces.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, List<UserDto>> membersBySpace = membersBySpaceId(
-                spaces.stream().map(Space::getId).collect(Collectors.toList()));
-        return spaces.stream()
-                .map(s -> toListDto(s, membersBySpace))
-                .collect(Collectors.toList());
-    }
-
     public List<SpaceDto> findByUser(Long userId) {
         Set<Long> visibleSpaceIds = new LinkedHashSet<>();
 

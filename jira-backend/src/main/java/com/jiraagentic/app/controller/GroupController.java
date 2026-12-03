@@ -28,10 +28,10 @@ public class GroupController {
         return groupService.findById(id);
     }
 
+    /** The caller becomes the owner. Older clients still send ?ownerId=; it is ignored. */
     @PostMapping
-    public GroupDto create(@RequestBody CreateGroupRequest req,
-                           @RequestParam Long ownerId) {
-        return groupService.create(req, ownerId);
+    public GroupDto create(@RequestBody CreateGroupRequest req, Authentication authentication) {
+        return groupService.create(req, AuthSupport.extractUid(authentication));
     }
 
     @PutMapping("/{id}")

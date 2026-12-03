@@ -30,6 +30,7 @@ public class IssueLinkService {
     private final IssueRepository issueRepository;
     private final IssueHistoryService issueHistoryService;
     private final ActiveSpaceGuard activeSpaceGuard;
+    private final SpaceAccess spaceAccess;
 
     public List<IssueLinkDto> findByIssue(Long issueId) {
         Issue viewer = issueRepository.findById(issueId)
@@ -55,6 +56,8 @@ public class IssueLinkService {
                 .orElseThrow(() -> new RuntimeException("Target issue not found: " + req.getTargetIssueKey()));
         activeSpaceGuard.requireActive(current.getSpace());
         activeSpaceGuard.requireActive(target.getSpace());
+        // Links can cross spaces, so the caller must also be able to see the target's space.
+        spaceAccess.requireMember(target.getSpace().getId(), actorUserId);
         if (Objects.equals(current.getId(), target.getId())) {
             throw new RuntimeException("Cannot link issue to itself");
         }

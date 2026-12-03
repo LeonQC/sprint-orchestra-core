@@ -3,6 +3,7 @@ package com.jiraagentic.app.controller;
 import com.jiraagentic.app.dto.IssueAttachmentDto;
 import com.jiraagentic.app.security.AuthSupport;
 import com.jiraagentic.app.service.IssueAttachmentService;
+import com.jiraagentic.app.service.SpaceAccess;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
@@ -18,9 +19,11 @@ import java.util.List;
 public class IssueAttachmentController {
 
     private final IssueAttachmentService issueAttachmentService;
+    private final SpaceAccess spaceAccess;
 
     @GetMapping
-    public List<IssueAttachmentDto> getByIssue(@PathVariable Long issueId) {
+    public List<IssueAttachmentDto> getByIssue(@PathVariable Long issueId, Authentication authentication) {
+        spaceAccess.requireIssueMember(issueId, AuthSupport.extractUid(authentication));
         return issueAttachmentService.findByIssue(issueId);
     }
 
@@ -30,11 +33,15 @@ public class IssueAttachmentController {
             @RequestPart("file") MultipartFile file,
             @RequestParam(value = "embedded", defaultValue = "false") boolean embedded,
             Authentication authentication) {
-        return issueAttachmentService.upload(issueId, file, AuthSupport.extractUid(authentication), !embedded);
+        Long userId = AuthSupport.extractUid(authentication);
+        spaceAccess.requireIssueMember(issueId, userId);
+        return issueAttachmentService.upload(issueId, file, userId, !embedded);
     }
 
     @GetMapping("/{attachmentId}/download")
-    public ResponseEntity<Resource> download(@PathVariable Long issueId, @PathVariable Long attachmentId) {
+    public ResponseEntity<Resource> download(@PathVariable Long issueId, @PathVariable Long attachmentId,
+                                             Authentication authentication) {
+        spaceAccess.requireIssueMember(issueId, AuthSupport.extractUid(authentication));
         return issueAttachmentService.download(issueId, attachmentId);
     }
 
@@ -43,7 +50,9 @@ public class IssueAttachmentController {
             @PathVariable Long issueId,
             @PathVariable Long attachmentId,
             Authentication authentication) {
-        issueAttachmentService.delete(issueId, attachmentId, AuthSupport.extractUid(authentication));
+        Long userId = AuthSupport.extractUid(authentication);
+        spaceAccess.requireIssueMember(issueId, userId);
+        issueAttachmentService.delete(issueId, attachmentId, userId);
         return ResponseEntity.noContent().build();
     }
 }

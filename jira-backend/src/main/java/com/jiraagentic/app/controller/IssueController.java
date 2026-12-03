@@ -5,6 +5,7 @@ import com.jiraagentic.app.dto.IssueDto;
 import com.jiraagentic.app.dto.UpdateIssueRequest;
 import com.jiraagentic.app.security.AuthSupport;
 import com.jiraagentic.app.service.IssueService;
+import com.jiraagentic.app.service.SpaceAccess;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -18,16 +19,18 @@ import java.util.List;
 public class IssueController {
 
     private final IssueService issueService;
+    private final SpaceAccess spaceAccess;
 
     @GetMapping
     public List<IssueDto> getBySpace(@PathVariable Long spaceId, Authentication authentication) {
-        // extractUidOrNull, not extractUid: a trusted internal caller (ai-service) has no end-user
-        // identity and must still be able to read — see IssueService.requireSpaceMembership.
-        return issueService.findBySpace(spaceId, AuthSupport.extractUidOrNull(authentication));
+        spaceAccess.requireMember(spaceId, AuthSupport.extractUid(authentication));
+        return issueService.findBySpace(spaceId);
     }
 
     @GetMapping("/{issueKey}")
-    public IssueDto getByKey(@PathVariable Long spaceId, @PathVariable String issueKey) {
+    public IssueDto getByKey(@PathVariable Long spaceId, @PathVariable String issueKey,
+                             Authentication authentication) {
+        spaceAccess.requireMember(spaceId, AuthSupport.extractUid(authentication));
         return issueService.findByKey(spaceId, issueKey);
     }
 
@@ -36,8 +39,9 @@ public class IssueController {
             @PathVariable Long spaceId,
             @RequestBody CreateIssueRequest req,
             Authentication authentication) {
-        Long creatorId = AuthSupport.extractUidOrNull(authentication);
-        return issueService.create(spaceId, req, creatorId);
+        Long userId = AuthSupport.extractUid(authentication);
+        spaceAccess.requireMember(spaceId, userId);
+        return issueService.create(spaceId, req, userId);
     }
 
     @PutMapping("/{issueKey}")
@@ -46,7 +50,9 @@ public class IssueController {
             @PathVariable String issueKey,
             @RequestBody UpdateIssueRequest req,
             Authentication authentication) {
-        return issueService.update(spaceId, issueKey, req, AuthSupport.extractUid(authentication));
+        Long userId = AuthSupport.extractUid(authentication);
+        spaceAccess.requireMember(spaceId, userId);
+        return issueService.update(spaceId, issueKey, req, userId);
     }
 
     @DeleteMapping("/{issueKey}")
@@ -54,7 +60,9 @@ public class IssueController {
             @PathVariable Long spaceId,
             @PathVariable String issueKey,
             Authentication authentication) {
-        issueService.delete(spaceId, issueKey, AuthSupport.extractUid(authentication));
+        Long userId = AuthSupport.extractUid(authentication);
+        spaceAccess.requireMember(spaceId, userId);
+        issueService.delete(spaceId, issueKey, userId);
         return ResponseEntity.noContent().build();
     }
 }

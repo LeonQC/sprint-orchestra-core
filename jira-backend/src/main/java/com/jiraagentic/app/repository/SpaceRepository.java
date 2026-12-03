@@ -21,8 +21,6 @@ public interface SpaceRepository extends JpaRepository<Space, Long> {
 
     boolean existsByIdAndDeletedAtIsNull(Long id);
 
-    List<Space> findAllByDeletedAtIsNullOrderByIdAsc();
-
     List<Space> findByOwnerIdAndDeletedAtIsNull(Long ownerId);
 
     List<Space> findAllByIdInAndDeletedAtIsNull(Collection<Long> ids);

@@ -39,7 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ApiAuthenticationIT {
 
-    private static final String SPACES = "/api/spaces?userId=-1";
+    private static final String SPACES = "/api/spaces";
 
     @Autowired
     private MockMvc mvc;
