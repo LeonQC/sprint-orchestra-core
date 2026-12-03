@@ -253,8 +253,11 @@ Beyond unit tests:
 ## Security posture and known gaps
 
 Implemented controls include RS256 JWT verification in every service, identity taken only from
-verified claims or the internal service token, space-scoped AI retrieval, workflow-owner checks, resume-time membership checks, bounded
-agent/workflow loops, and idempotent durable writes.
+verified claims or the internal service token (never from a `userId`, `ownerId` or `authorId` in the
+request), a space access check on every jira-backend endpoint (owner, direct member or group member;
+space settings are owner-only and comments are edited only by their author), space-scoped AI
+retrieval, workflow-owner checks, resume-time membership checks, bounded agent/workflow loops, and
+idempotent durable writes.
 
 The AWS deployment (`infra/`, `deploy/k8s/aws/`) already exposes only HTTPS through the ALB, keeps
 the services private, reads every secret from AWS Secrets Manager, restricts CORS to the frontend
@@ -266,8 +269,6 @@ origin and turns the demo-account buttons off. Before handling real users, at mi
   password account logs in with it, and `123` is refused even where the stored hash is still `123`.
   Passwords are bcrypt hashes (V35); `/api/users` needs a sign-in, and creating or deleting accounts
   needs the internal service token.
-- Enforce membership/role authorization consistently on every core resource mutation and remove APIs
-  that accept an arbitrary user id as their authorization source.
 - Add WAF rate rules at the edge. Per-user AI limits already exist in ai-service (20 requests a
   minute, $2 a day by default), and LiteLLM budgets cap each service's total.
 - Add a dead-letter queue. Ingestion events already go through a transactional outbox (written in

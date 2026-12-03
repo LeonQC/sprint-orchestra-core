@@ -5,6 +5,7 @@
 - [Jira-like Core API Design (Current Backend)](#jira-like-core-api-design-current-backend)
   - [Overview](#overview)
   - [Conventions](#conventions)
+  - [Space Access Rules](#space-access-rules)
   - [1. Auth Endpoints](#1-auth-endpoints)
   - [2. User Endpoints](#2-user-endpoints)
   - [3. Space Endpoints](#3-space-endpoints)
@@ -32,6 +33,7 @@ This document describes the APIs currently exposed by the **`jira-backend`** con
 - Base URL: `/api`
 - Auth: clients send `Authorization: Bearer {access_token}`; jira-backend verifies the RS256 JWT itself and takes the user from its claims. Service-to-service calls send `X-Internal-Token` instead (optionally with `X-User-Id` / `X-Username` to act as a user)
 - Content-Type: `application/json` unless otherwise specified
+- Authorization: the acting user always comes from the token, never from a request parameter or body. Space-scoped endpoints also check that the user can access the space; see [Space Access Rules](#space-access-rules)
 
 ---
 
@@ -48,6 +50,33 @@ Under **`Persistence (data layer)`**, each route documents:
 
 - **`Tables:`** — primary table(s) this HTTP call is *about* (the resource you list or mutate).
 - **`Flow:`** — **`Controller.method` → `Service.method` → `Repository.method`** aligned with the current Spring Boot code. Side paths (JWT issuance, S3, GitHub HTTP) are not expanded in **`Flow:`**; read the service for those. Probes with no DB (e.g. auth config) use **`Tables:` `N/A`** and state **no `JpaRepository`** in **`Flow:`**.
+
+---
+
+## Space Access Rules
+
+Every controller checks access at the top of the endpoint through `SpaceAccess`, before the service runs.
+
+**Who can access a space:** its owner (`spaces.owner_id`), a direct member (`space_members`), or a member of a group linked to the space (`space_groups` + `group_members`). Deleted spaces count as missing.
+
+| Rule | Endpoints | Check |
+|------|-----------|-------|
+| Signed in | `GET /api/spaces`, `POST /api/spaces`, `/api/groups/**`, `/api/users` (read), `GET /api/search` | none beyond sign-in; lists and search are limited to the caller's own spaces |
+| Space member | everything under `/api/spaces/{spaceId}/...` not listed below (issues, sprints, labels, code links, GitHub repos, member and group lists), and `GET /api/spaces/{id}` | `requireMember(spaceId)` |
+| Member of the issue's space | everything under `/api/issues/{issueId}/...` (comments, attachments, history, links, code links) | `requireIssueMember(issueId)` looks up the issue's space |
+| Member of the code link's space | `POST /api/code-links/{linkId}/refresh` | `requireCodeLinkMember(linkId)` |
+| Space owner | `PUT` / `DELETE /api/spaces/{id}`, add/remove space members, add/remove space groups | `requireOwner(spaceId)` |
+| Comment author | `PUT` / `DELETE /api/issues/{issueId}/comments/{commentId}` | the comment must belong to `issueId` and be written by the caller |
+| Group admin | `PUT` / `DELETE /api/groups/{id}`, add/remove group members | `GroupService.requireGroupAdmin` |
+
+Extra checks:
+
+- `POST /api/issues/{issueId}/links` also needs access to the target issue's space, because links can cross spaces.
+- The caller becomes the owner of a new space or group and the author of a new comment. Older clients still send `?userId=`, `?ownerId=` or `authorId`; these are ignored.
+
+**Errors:** `401` without a valid token, `403` when the space exists but the caller cannot access it (or is not the owner / author), `404` when the space, issue or code link does not exist.
+
+**ai-service** calls these endpoints with the internal token plus `X-User-Id` / `X-Username`, so the same rules apply to the user it acts for. Calls with the internal token and no user can only reach `/internal/**`.
 
 ---
 
@@ -106,17 +135,17 @@ This section adds the "when/why/what" for every API family so readers can unders
 
 - `GET /api/spaces` - **When:** sidebar/project switcher loads;
 
-**Why:** user can switch space from the list; **What:** returns `SpaceDto[]` for the picker.
+**Why:** user can switch space from the list; **What:** returns the caller's spaces (owner, direct member or group member) as `SpaceDto[]`.
 - `GET /api/spaces/{id}` - **When:** entering one space context;
 
 **Why:** fetch space metadata; **What:** returns the selected space.
-- `POST /api/spaces?ownerId=...` - **When:** "Create Space" form submit;
+- `POST /api/spaces` - **When:** "Create Space" form submit;
 
-**Why:** start a new project scope; **What:** creates space and returns new space data.
+**Why:** start a new project scope; **What:** creates the space with the caller as owner and returns it.
 - `PUT /api/spaces/{id}` - **When:** space settings edited;
 
 **Why:** rename/rebrand the space; **What:** updates name/color metadata and returns latest state.
-- `DELETE /api/spaces/{id}` - **When:** owner/admin removes space;
+- `DELETE /api/spaces/{id}` - **When:** the owner removes the space;
 
 **Why:** retire project scope; **What:** sets the space soft-delete timestamp and returns 204.
 - `GET /api/spaces/{id}/members` - **When:** permissions panel opens;
@@ -146,9 +175,9 @@ This section adds the "when/why/what" for every API family so readers can unders
 - `GET /api/groups/{id}` - **When:** group detail page opens;
 
 **Why:** inspect one group; **What:** returns group metadata and member context.
-- `POST /api/groups?ownerId=...` - **When:** create team/group action;
+- `POST /api/groups` - **When:** create team/group action;
 
-**Why:** define reusable permission set; **What:** creates group.
+**Why:** define reusable permission set; **What:** creates the group with the caller as owner.
 - `PUT /api/groups/{id}` - **When:** group info edited;
 
 **Why:** maintain naming/description; **What:** updates and returns group.
@@ -214,13 +243,13 @@ This section adds the "when/why/what" for every API family so readers can unders
 **Why:** show discussion thread; **What:** returns comment timeline.
 - `POST /api/issues/{issueId}/comments` - **When:** user submits comment;
 
-**Why:** capture collaboration context; **What:** creates and returns comment. With `parentId` it is a reply (threads are two levels deep).
-- `PUT /api/issues/{issueId}/comments/{commentId}` - **When:** comment edit action;
+**Why:** capture collaboration context; **What:** creates and returns the comment, with the caller as author. With `parentId` it is a reply (threads are two levels deep).
+- `PUT /api/issues/{issueId}/comments/{commentId}` - **When:** the author edits their comment;
 
-**Why:** correct/update comment content; **What:** updates and returns comment.
-- `DELETE /api/issues/{issueId}/comments/{commentId}` - **When:** comment moderation/removal;
+**Why:** correct/update comment content; **What:** updates and returns comment (author only).
+- `DELETE /api/issues/{issueId}/comments/{commentId}` - **When:** the author removes their comment;
 
-**Why:** remove obsolete/inappropriate text; **What:** deletes comment.
+**Why:** remove obsolete text; **What:** deletes the comment and its replies (author only).
 
 ### 8) Attachments
 
@@ -312,7 +341,7 @@ This section adds the "when/why/what" for every API family so readers can unders
 
 - `GET /api/search?q=&limit=` - **When:** global quick-search box is used in the SPA;
 
-**Why:** find issues and comments across all spaces the caller can access; **What:** returns ranked hybrid search hits scoped to the authenticated user's active space memberships. Empty or blank `q` returns an empty list.
+**Why:** find issues and comments across all spaces the caller can access; **What:** returns ranked hybrid search hits scoped to the spaces the caller can access (owner, direct member or group member). Empty or blank `q` returns an empty list.
 
 ---
 
@@ -877,20 +906,17 @@ created by GitHub sign-in, and the demo users by migration `V36`.
 
 **Why:** user can switch which space they work in.
 
-**After call:** backend returns `SpaceDto[]`.
+**After call:** backend returns the caller's spaces: ones they own, are a direct member of, or reach through a group.
 
 **Persistence (data layer)**
 
-**Tables:** `spaces`
-**Flow:** `SpaceController.getAll` → `SpaceService.listSpaces` → `SpaceRepository.findAllByDeletedAtIsNullOrderByIdAsc`
+**Tables:** `spaces`, `space_members`, `group_members`, `space_groups`
+**Flow:** `SpaceController.getAll` → `SpaceService.findByUser` → `SpaceRepository.findByOwnerIdAndDeletedAtIsNull` / `SpaceMemberRepository.findByUserId` / `SpaceGroupRepository.findSpaceIdsByGroupIds`
 
 
 **Endpoint:** `/api/spaces`  
-**Method:** `GET`
-
-**Query Parameters:**
-
-- `userId` (optional, number)
+**Method:** `GET`  
+**Access:** signed in. The user comes from the token; a `userId` query parameter from older clients is ignored.
 
 **Response:** (200 OK) `SpaceDto[]`
 
@@ -915,7 +941,8 @@ See the shared `SpaceDto` template. List results populate direct members and may
 
 
 **Endpoint:** `/api/spaces/{id}`  
-**Method:** `GET`
+**Method:** `GET`  
+**Access:** space member (`403` otherwise)
 
 **Response:** (200 OK) `SpaceDto`
 
@@ -931,7 +958,7 @@ See the shared `SpaceDto` template.
 
 **Why:** initialize a new project/work area.
 
-**After call:** backend creates space (with owner relation) and returns created space object.
+**After call:** backend creates the space with the caller as owner (also added to `space_members` as `ADMIN`) and returns it.
 
 **Persistence (data layer)**
 
@@ -939,8 +966,9 @@ See the shared `SpaceDto` template.
 **Flow:** `SpaceController.create` → `SpaceService.create` → `SpaceRepository.save`
 
 
-**Endpoint:** `/api/spaces?ownerId={ownerId}`  
-**Method:** `POST`
+**Endpoint:** `/api/spaces`  
+**Method:** `POST`  
+**Access:** signed in. The owner is the caller; an `ownerId` query parameter from older clients is ignored.
 
 **Request Body:**
 
@@ -975,7 +1003,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}`  
-**Method:** `PUT`
+**Method:** `PUT`  
+**Access:** space owner (`403` otherwise)
 
 **Request Body:**
 
@@ -996,7 +1025,7 @@ See the shared `SpaceDto` template.
 
 **Purpose:** Delete a space.
 
-**When called:** owner/admin confirms space removal.
+**When called:** the space owner confirms space removal.
 
 **Why:** retire an unused project scope.
 
@@ -1009,7 +1038,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}`  
-**Method:** `DELETE`
+**Method:** `DELETE`  
+**Access:** space owner (`403` otherwise)
 
 **Response:** (204 No Content)
 
@@ -1032,7 +1062,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/members`  
-**Method:** `GET`
+**Method:** `GET`  
+**Access:** space member (`403` otherwise)
 
 **Response:** (200 OK) `UserDto[]`
 
@@ -1063,7 +1094,7 @@ See the shared `SpaceDto` template.
 
 **Purpose:** Add user to space.
 
-**When called:** admin adds a member from space settings.
+**When called:** the space owner adds a member from space settings.
 
 **Why:** grant direct space access.
 
@@ -1076,7 +1107,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/members`  
-**Method:** `POST`
+**Method:** `POST`  
+**Access:** space owner (`403` otherwise)
 
 **Request Body:**
 
@@ -1110,7 +1142,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/members/{userId}`  
-**Method:** `DELETE`
+**Method:** `DELETE`  
+**Access:** space owner (`403` otherwise)
 
 **Response:** (204 No Content)
 
@@ -1133,7 +1166,8 @@ See the shared `SpaceDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/groups`  
-**Method:** `GET`
+**Method:** `GET`  
+**Access:** space member (`403` otherwise)
 
 **Response:** (200 OK) `GroupDto[]`
 
@@ -1158,7 +1192,8 @@ See the shared `GroupDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/groups`  
-**Method:** `POST`
+**Method:** `POST`  
+**Access:** space owner (`403` otherwise)
 
 **Request Body:**
 
@@ -1189,7 +1224,8 @@ See the shared `GroupDto` template.
 
 
 **Endpoint:** `/api/spaces/{id}/groups/{groupId}`  
-**Method:** `DELETE`
+**Method:** `DELETE`  
+**Access:** space owner (`403` otherwise)
 
 **Response:** (204 No Content)
 
@@ -1251,11 +1287,11 @@ See the shared `GroupDto` template.
 
 **Purpose:** Create a group.
 
-**When called:** admin submits create-group form.
+**When called:** a user submits the create-group form.
 
 **Why:** define reusable team/access container.
 
-**After call:** backend creates group and returns created `GroupDto`.
+**After call:** backend creates the group with the caller as owner and returns the created `GroupDto`.
 
 **Persistence (data layer)**
 
@@ -1263,8 +1299,9 @@ See the shared `GroupDto` template.
 **Flow:** `GroupController.create` → `GroupService.create` → `UserGroupRepository.save`
 
 
-**Endpoint:** `/api/groups?ownerId={ownerId}`  
-**Method:** `POST`
+**Endpoint:** `/api/groups`  
+**Method:** `POST`  
+**Access:** signed in. The owner is the caller; an `ownerId` query parameter from older clients is ignored.
 
 **Request Body:**
 
@@ -1854,7 +1891,8 @@ See the shared `IssueDto` template.
 
 
 **Endpoint:** `/api/issues/{issueId}/comments`  
-**Method:** `GET`
+**Method:** `GET`  
+**Access:** member of the issue's space
 
 **Response:** (200 OK) `CommentDto[]`
 
@@ -1881,7 +1919,7 @@ See the shared `IssueDto` template.
 
 **Why:** persist discussion context.
 
-**After call:** backend saves comment, records history event, and returns created `CommentDto`.
+**After call:** backend saves the comment with the caller as author, records a history event, and returns the created `CommentDto`.
 Replying to a reply attaches the new comment to the same thread: `parentId` becomes the thread's
 top-level comment and `replyToId` keeps the comment that was answered.
 
@@ -1892,19 +1930,20 @@ top-level comment and `replyToId` keeps the comment that was answered.
 
 
 **Endpoint:** `/api/issues/{issueId}/comments`  
-**Method:** `POST`
+**Method:** `POST`  
+**Access:** member of the issue's space
 
 **Request Body:**
 
 ```json
 {
-  "authorId": 2,
   "content": "<p>I can reproduce this issue.</p>",
   "parentId": 1998
 }
 ```
 
 - `parentId` (optional): the comment being answered; omit for a top-level comment
+- The author is always the caller. An `authorId` field from older clients is ignored.
 
 **Response:** (200 OK) `CommentDto`
 
@@ -1927,7 +1966,7 @@ top-level comment and `replyToId` keeps the comment that was answered.
 
 **Purpose:** Update comment content.
 
-**When called:** user edits an existing comment.
+**When called:** the author edits their comment.
 
 **Why:** correct or refine discussion text.
 
@@ -1940,7 +1979,8 @@ top-level comment and `replyToId` keeps the comment that was answered.
 
 
 **Endpoint:** `/api/issues/{issueId}/comments/{commentId}`  
-**Method:** `PUT`
+**Method:** `PUT`  
+**Access:** the comment's author. The comment must belong to `issueId` (`404` otherwise); someone else's comment gives `403`.
 
 **Request Body:**
 
@@ -1969,11 +2009,11 @@ top-level comment and `replyToId` keeps the comment that was answered.
 
 **Purpose:** Delete comment.
 
-**When called:** user/moderator removes a comment.
+**When called:** the author removes their comment.
 
 **Why:** clean irrelevant or wrong discussion entry.
 
-**After call:** backend deletes comment and returns no-content success.
+**After call:** backend deletes the comment (a top-level comment takes its replies with it) and returns no-content success.
 
 **Persistence (data layer)**
 
@@ -1982,7 +2022,8 @@ top-level comment and `replyToId` keeps the comment that was answered.
 
 
 **Endpoint:** `/api/issues/{issueId}/comments/{commentId}`  
-**Method:** `DELETE`
+**Method:** `DELETE`  
+**Access:** the comment's author. The comment must belong to `issueId` (`404` otherwise); someone else's comment gives `403`.
 
 **Response:** (204 No Content)
 
@@ -2193,7 +2234,8 @@ See the shared `IssueAttachmentDto` template.
 
 
 **Endpoint:** `/api/issues/{issueId}/links`  
-**Method:** `POST`
+**Method:** `POST`  
+**Access:** member of the issue's space, and of the target issue's space (links can cross spaces)
 
 **Request Body:**
 
@@ -2833,9 +2875,9 @@ The auth-token endpoint's explicit `400` and `401` responses contain only `messa
 Common status codes:
 
 - `400 Bad Request`
-- `401 Unauthorized`
-- `403 Forbidden`
-- `404 Not Found`
+- `401 Unauthorized` (no valid token)
+- `403 Forbidden` (signed in, but not a member of the space, not its owner, or not the comment's author; see [Space Access Rules](#space-access-rules))
+- `404 Not Found` (includes a space, issue or code link that does not exist)
 - `409 Conflict`
 - `500 Internal Server Error`
 
