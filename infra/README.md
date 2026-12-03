@@ -75,6 +75,11 @@ aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
    terraform -chdir=infra/base output acm_validation   # add as CNAME in Cloudflare, DNS only
    ```
 
+   The first apply ends with two errors, on the ECR pull-through cache rules (`SecretNotFoundException`):
+   AWS won't create a rule while its login secret is still empty. Everything else is created. Put the
+   Docker Hub and GitHub logins in (step 3, last two commands), then run the apply again to add the
+   two rules.
+
    The same apply creates the `orchestra-alerts` SNS topic that Prometheus alerts are emailed
    through, subscribed to `alert_email`. SNS emails that address a confirmation link once; with the
    placeholder default (`oncall@example.com`) nothing is delivered, so set a real one to get alerts.
@@ -95,6 +100,14 @@ aws sts get-caller-identity        # arn:aws:iam::<account>:user/<you>
    aws secretsmanager put-secret-value --secret-id ecr-pullthroughcache/ghcr \
      --secret-string '{"username":"...","accessToken":"<GitHub token with read:packages>"}'
    rm /tmp/app.json
+   ```
+
+   The GitHub token must be a classic one with only `read:packages` (ECR doesn't take fine-grained
+   tokens). Once the two rules exist, check both logins; each should print `True`:
+
+   ```bash
+   aws ecr validate-pull-through-cache-rule --ecr-repository-prefix docker-hub --query isValid
+   aws ecr validate-pull-through-cache-rule --ecr-repository-prefix ghcr --query isValid
    ```
 
    Keys in `orchestra/app` (build the JSON with `jq`, as in the guide, section 1):

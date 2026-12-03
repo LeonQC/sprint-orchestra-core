@@ -40,6 +40,8 @@ spec:
               valueFrom: { secretKeyRef: { name: vectorization-service, key: DB_RAG_PASSWORD } }
             # The restricted `rag` role: the rag schema only, no business tables.
             - { name: VEC_PG_DSN, value: "postgresql://rag:$(DB_RAG_PASSWORD)@$(RDS_HOST):5432/pocdb?sslmode=require" }
+            # The 10s default timed out on /search/reindex's bulk writes (t3.small.search, ~37k chunks).
+            - { name: VEC_OPENSEARCH_REQUEST_TIMEOUT_SECONDS, value: "60" }
             - name: VEC_OPENSEARCH_URL
               valueFrom: { configMapKeyRef: { name: aws-endpoints, key: OPENSEARCH_URL } }
             - { name: VEC_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }

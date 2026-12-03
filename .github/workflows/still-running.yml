@@ -19,15 +19,18 @@ permissions:
 
 jobs:
   check:
+    name: "Nightly reminder: is the AWS environment still running (and costing money)?"
     # Nothing to check until AWS is set up for this repo.
     if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - name: Log in to AWS as the github-deploy role (temporary keys, nothing stored in GitHub)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
-      - run: |
+      - name: Fail on purpose if it is still running, so GitHub emails you
+        run: |
           if ! aws eks describe-cluster --name orchestra >/dev/null 2>&1; then
             echo "No AWS environment is running."
             exit 0

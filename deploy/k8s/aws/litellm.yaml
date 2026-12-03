@@ -37,8 +37,9 @@ spec:
           envFrom:
             - secretRef: { name: litellm } # LITELLM_MASTER_KEY, OPENAI_API_KEY, GEMINI_API_KEY
           resources:
-            requests: { cpu: 500m, memory: 1Gi }
-            limits: { memory: 1Gi }
+            # 1Gi was OOMKilled during startup on Fargate (v1.93.0, database migrations + workers).
+            requests: { cpu: 500m, memory: 2Gi }
+            limits: { memory: 2Gi }
           readinessProbe:
             httpGet: { path: /health/readiness, port: 4000 }
             periodSeconds: 10

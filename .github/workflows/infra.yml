@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   infra:
+    name: Change the AWS environment (${{ inputs.action }})
     runs-on: ubuntu-latest
     # Needs your approval (repository settings), and is the only way to get the github-infra role.
     environment: aws-infra
@@ -33,21 +34,25 @@ jobs:
       TF_VAR_github_infra_role_arn: ${{ vars.AWS_INFRA_ROLE_ARN }}
       TF_VAR_github_deploy_role_arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Download this commit's code from GitHub
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - name: Log in to AWS as the github-infra role (temporary keys, nothing stored in GitHub)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
           aws-region: us-east-1
           role-duration-seconds: 5400 # `up` can take longer than the default hour
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - name: Install Terraform 1.17
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: 1.17.0
           # The wrapper adds extra text to stdout, which breaks `terraform output -raw` in the scripts.
           terraform_wrapper: false
       # The input goes through an env var and a fixed list, never straight into the shell line.
-      - env:
+      - name: Run scripts/aws/${{ inputs.action }}.sh (up = create, pause / resume, down = delete)
+        env:
           ACTION: ${{ inputs.action }}
         run: |
           case "$ACTION" in
@@ -56,6 +61,7 @@ jobs:
           esac
 
   deploy:
+    name: Deploy the backend to the new environment (only after up)
     needs: infra
     if: inputs.action == 'up'
     uses: ./.github/workflows/deploy.yml

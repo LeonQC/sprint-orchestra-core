@@ -81,8 +81,13 @@ resource "aws_iam_role" "github_frontend_deploy" {
 data "aws_iam_policy_document" "github_frontend_deploy" {
   statement {
     # Create a deployment, start it, and wait for it: only on this app's `live` branch.
-    actions   = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"]
-    resources = [aws_amplify_branch.live.arn, "${aws_amplify_branch.live.arn}/jobs/*"]
+    actions = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"]
+    # CreateDeployment is checked against <branch>/deployments/*, not the branch itself.
+    resources = [
+      aws_amplify_branch.live.arn,
+      "${aws_amplify_branch.live.arn}/jobs/*",
+      "${aws_amplify_branch.live.arn}/deployments/*",
+    ]
   }
 }
 

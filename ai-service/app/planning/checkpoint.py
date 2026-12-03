@@ -29,7 +29,9 @@ async def build_checkpointer(db_url: str, exit_stack: AsyncExitStack) -> AsyncPo
     already uses.
     """
     await _ensure_schema(db_url)
-    scoped_url = f"{db_url}?options=-csearch_path%3D{quote(_SCHEMA)}"
+    # "&" when the URL already has a query (on AWS it ends in ?sslmode=require).
+    separator = "&" if "?" in db_url else "?"
+    scoped_url = f"{db_url}{separator}options=-csearch_path%3D{quote(_SCHEMA)}"
     saver = await exit_stack.enter_async_context(AsyncPostgresSaver.from_conn_string(scoped_url))
     await saver.setup()
     return saver

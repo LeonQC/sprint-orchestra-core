@@ -13,6 +13,9 @@ spec:
     metadata:
       labels: { app: phoenix }
     spec:
+      # Otherwise Kubernetes adds PHOENIX_PORT=tcp://<ip>:6006 for the `phoenix` Service, and Phoenix
+      # exits at start because it reads PHOENIX_PORT as its own port number (same as Kafka's KAFKA_PORT).
+      enableServiceLinks: false
       containers:
         - name: phoenix
           image: ${ECR_REGISTRY}/docker-hub/arizephoenix/phoenix:version-19.5.0 # same as locally
