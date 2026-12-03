@@ -29,9 +29,12 @@ spec:
           image: ${ECR_REGISTRY}/vectorization-service:${IMAGE_TAG}
           ports: [{ containerPort: 8100 }]
           resources:
-            # Docling, EasyOCR and the reranker model all load into memory.
-            requests: { cpu: "1", memory: 4Gi }
-            limits: { memory: 4Gi }
+            # Docling, EasyOCR and the reranker model all load into memory. Parsing a 25-page PDF with
+            # OCR + tables peaked at 3.4 GB on its own, so 4Gi got OOMKilled mid-parse (and Kafka then
+            # redelivered the same file into the same crash). Fargate caps 1 vCPU at 8 GB including its
+            # 256 MB overhead, so 8Gi needs 2 vCPU.
+            requests: { cpu: "2", memory: 8Gi }
+            limits: { memory: 8Gi }
           env:
             - { name: VEC_ENVIRONMENT, value: production }
             - name: RDS_HOST
