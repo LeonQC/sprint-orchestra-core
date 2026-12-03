@@ -18,6 +18,6 @@ def render_capability_router_prompt() -> str:
 
 def render_crag_system_prompt(now_utc: str, section_tool: bool = True) -> str:
     """Rendered per request because it includes the current time (for "10 minutes ago" questions). The
-    time is rounded to 5 minutes so prompt caching can still hit (see `_current_time_for_prompt`).
+    time is the last line, so prompt caching still hits on everything above it.
     """
     return _prompts.render("crag_answer_system.jinja", now_utc=now_utc, section_tool=section_tool)
