@@ -2,7 +2,7 @@
 
 Backend and AI platform for a Jira-style sprint workspace. The repository contains the Spring core
 API, an event-driven vectorization service, a corrective-RAG agent, durable LangGraph
-workflows, local infrastructure, an AI eval gate, load tests, and observability tooling. The React
+workflows, local and AWS infrastructure, an AI eval gate, and observability tooling. The React
 SPA lives in the sibling `sprint-orchestra-studio` repository.
 
 Not yet hardened for multi-tenant production; the open items are listed under
@@ -20,8 +20,8 @@ Not yet hardened for multi-tenant production; the open items are listed under
   chunking with parent sections, embeddings in pgvector, OpenSearch BM25, RRF fusion, and
   cross-encoder reranking.
 - Corrective RAG with citations, abstention, exact metadata/history tools, runtime verification,
-  Fast/Deep modes with a multi-agent path, Redis-backed answer caching, streaming, and cost/latency
-  metrics.
+  one search agent by default (Fast mode; Deep lets a router split cross-workspace or compare
+  questions across several agents), Redis-backed answer caching, streaming, and cost/latency metrics.
 - An eval gate: retrieval hit@k, RAGAS, Sprint Recovery scenarios and a prompt-injection probe.
 - Ask AI answer feedback with an owner-scoped review inbox, captured evidence and review revisions.
 - AI task drafting, epic planning, sprint health analysis, durable human-approved epic rollout, and
@@ -256,7 +256,9 @@ Implemented controls include RS256 JWT verification in every service, identity t
 verified claims or the internal service token, space-scoped AI retrieval, workflow-owner checks, resume-time membership checks, bounded
 agent/workflow loops, and idempotent durable writes.
 
-Before handling real users or exposing this publicly, at minimum:
+The AWS deployment (`infra/`, `deploy/k8s/aws/`) already exposes only HTTPS through the ALB, keeps
+the services private, reads every secret from AWS Secrets Manager, restricts CORS to the frontend
+origin and turns the demo-account buttons off. Before handling real users, at minimum:
 
 - Decide whether the public demo accounts (password `123`, one-click buttons on the login page)
   should exist on a public deployment. `app.auth.demo-accounts-enabled=false` hides the buttons and
@@ -266,13 +268,11 @@ Before handling real users or exposing this publicly, at minimum:
   needs the internal service token.
 - Enforce membership/role authorization consistently on every core resource mutation and remove APIs
   that accept an arbitrary user id as their authorization source.
-- Bind internal ports to private interfaces/security groups; expose only HTTPS through the ALB.
 - Add WAF rate rules at the edge. Per-user AI limits already exist in ai-service (20 requests a
   minute, $2 a day by default), and LiteLLM budgets cap each service's total.
-- Replace default JWT/internal/LiteLLM/DB/MinIO secrets, restrict CORS, enable TLS, and store secrets
-  in a managed secret store.
-- Add an outbox/CDC publisher and DLQ. The current `AFTER_COMMIT` Kafka publisher has a crash window
-  between database commit and publish.
+- Add a dead-letter queue. Ingestion events already go through a transactional outbox (written in
+  the same transaction, relayed to Kafka) plus a daily reconciler, but a message that keeps failing
+  is retried rather than parked.
 - Extend tracing to jira-backend and the Kafka hop. ai-service, vectorization-service and the
   gateway already share one trace per request.
 
