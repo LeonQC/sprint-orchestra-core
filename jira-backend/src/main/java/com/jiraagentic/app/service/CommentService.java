@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -45,30 +46,29 @@ public class CommentService {
     }
 
     @Transactional
-    public CommentDto create(Long issueId, CreateCommentRequest req) {
+    public CommentDto create(Long issueId, CreateCommentRequest req, Long authorId) {
         Issue issue = issueRepository.findById(issueId)
                 .orElseThrow(() -> new RuntimeException("Issue not found: " + issueId));
         activeSpaceGuard.requireActive(issue.getSpace());
 
         Comment comment = new Comment();
         comment.setIssue(issue);
-        comment.setAuthor(userRepository.findById(req.getAuthorId())
-                .orElseThrow(() -> new RuntimeException("User not found: " + req.getAuthorId())));
+        comment.setAuthor(userRepository.findById(authorId)
+                .orElseThrow(() -> new RuntimeException("User not found: " + authorId)));
         TextLimits.check("Comment", req.getContent(), TextLimits.MAX_TEXT_CHARS);
         comment.setContent(req.getContent());
         comment.setParentId(resolveThreadRoot(issueId, req.getParentId()));
         comment.setReplyToId(req.getParentId());
         Comment saved = commentRepository.save(comment);
-        issueHistoryService.recordEvent(issue, req.getAuthorId(), "comment_created",
+        issueHistoryService.recordEvent(issue, authorId, "comment_created",
                 saved.getParentId() == null ? "added a comment" : "replied to a comment");
         applicationEventPublisher.publishEvent(CommentContentChangedEvent.of(saved));
         return CommentDto.from(saved);
     }
 
     @Transactional
-    public CommentDto update(Long commentId, String content) {
-        Comment comment = commentRepository.findById(commentId)
-                .orElseThrow(() -> new RuntimeException("Comment not found: " + commentId));
+    public CommentDto update(Long issueId, Long commentId, String content, Long userId) {
+        Comment comment = requireOwnComment(issueId, commentId, userId);
         activeSpaceGuard.requireActive(comment.getIssue().getSpace());
         String oldContent = comment.getContent();
         TextLimits.check("Comment", content, TextLimits.MAX_TEXT_CHARS);
@@ -96,11 +96,8 @@ public class CommentService {
     }
 
     @Transactional
-    public void delete(Long commentId) {
-        Comment comment = commentRepository.findById(commentId).orElse(null);
-        if (comment == null) {
-            throw new RuntimeException("Comment not found: " + commentId);
-        }
+    public void delete(Long issueId, Long commentId, Long userId) {
+        Comment comment = requireOwnComment(issueId, commentId, userId);
         activeSpaceGuard.requireActive(comment.getIssue().getSpace());
         issueHistoryService.recordEvent(
                 comment.getIssue(),
@@ -108,7 +105,6 @@ public class CommentService {
                 "comment_deleted",
                 "deleted a comment"
         );
-        Long issueId = comment.getIssue().getId();
         String issueKey = comment.getIssue().getIssueKey();
         Long spaceId = comment.getIssue().getSpace().getId();
         Long actorId = comment.getAuthor() != null ? comment.getAuthor().getId() : null;
@@ -140,5 +136,18 @@ public class CommentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Parent comment belongs to a different issue");
         }
         return parent.getParentId() != null ? parent.getParentId() : parent.getId();
+    }
+
+    /** Edit and delete are for the comment's author only (the UI shows the buttons only to them). */
+    private Comment requireOwnComment(Long issueId, Long commentId, Long userId) {
+        Comment comment = commentRepository.findById(commentId)
+                .orElseThrow(() -> new RuntimeException("Comment not found: " + commentId));
+        if (!Objects.equals(comment.getIssue().getId(), issueId)) {
+            throw new RuntimeException("Comment not found on this issue: " + commentId);
+        }
+        if (comment.getAuthor() == null || !Objects.equals(comment.getAuthor().getId(), userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can change this comment");
+        }
+        return comment;
     }
 }

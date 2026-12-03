@@ -15,10 +15,8 @@ import com.jiraagentic.app.event.IssueDeletedEvent;
 import com.jiraagentic.app.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -49,31 +47,10 @@ public class IssueService {
     private final LabelService labelService;
     private final SprintHistoryService sprintHistoryService;
     private final ApplicationEventPublisher applicationEventPublisher;
-    private final SpaceMemberRepository spaceMemberRepository;
 
-    /**
-     * Space-scoped reads require membership (this used to check only that the space exists, so any
-     * session could read any space). A {@code null} user id is a trusted internal caller (internal
-     * service token, no end user) and is allowed, same as ai-service's {@code SpaceMembershipChecker}.
-     */
-    private void requireSpaceMembership(Long spaceId, Long callerUserId) {
-        if (callerUserId == null) {
-            return;
-        }
-        if (!spaceMemberRepository.existsBySpaceIdAndUserId(spaceId, callerUserId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this space");
-        }
-    }
-
-    /**
-     * @param callerUserId the authenticated end user, or {@code null} for a trusted internal caller
-     *                     (ai-service via the internal service token, with no end-user identity).
-     *                     Non-null callers must be a member of the space — see
-     *                     {@link #requireSpaceMembership}.
-     */
-    public List<IssueDto> findBySpace(Long spaceId, Long callerUserId) {
+    /** Callers check space access first (see {@link SpaceAccess}). */
+    public List<IssueDto> findBySpace(Long spaceId) {
         activeSpaceGuard.requireActive(spaceId);
-        requireSpaceMembership(spaceId, callerUserId);
         List<Issue> issues = issueRepository.findBySpaceIdOrderByIssueOrderAsc(spaceId);
         if (issues.isEmpty()) {
             return List.of();

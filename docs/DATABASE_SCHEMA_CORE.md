@@ -28,6 +28,7 @@ The PostgreSQL schema owned by jira-backend, as created by its Flyway migrations
   - [Table: space_github_repos](#table-space_github_repos)
   - [Table: ai_feedback](#table-ai_feedback)
   - [Table: idempotency_keys](#table-idempotency_keys)
+  - [Table: ingestion_outbox](#table-ingestion_outbox)
 - [Key Relationships](#key-relationships)
 - [Notes on Implementation](#notes-on-implementation)
 - [Other schemas in the same database](#other-schemas-in-the-same-database)
@@ -36,7 +37,7 @@ The PostgreSQL schema owned by jira-backend, as created by its Flyway migrations
 
 ## Overview
 
-- **19 tables, 168 columns** in the `public` schema. `flyway_schema_history` is Flyway's own
+- **20 tables, 178 columns** in the `public` schema. `flyway_schema_history` is Flyway's own
   table and is not listed.
 - The schema is changed only through Flyway migrations; JPA runs with `ddl-auto: validate`.
 - Full-text search is not in PostgreSQL. Issues and comments are indexed in OpenSearch, which is
@@ -59,6 +60,7 @@ Migrations by area:
 | V31–V32 | AI feedback |
 | V33–V34 | Two-level comment replies |
 | V35–V36 | bcrypt password hashes and demo users |
+| V37–V38 | Ingestion outbox for Kafka events, plus dead letters |
 
 ---
 
@@ -178,7 +180,7 @@ CREATE TABLE user_groups (
 | id | BIGINT | PK, identity | Membership id |
 | space_id | BIGINT | FK -> spaces(id), NOT NULL | Space id |
 | user_id | BIGINT | FK -> users(id), NOT NULL | User id |
-| role | VARCHAR(20) | NOT NULL | Space role |
+| role | VARCHAR(20) | NOT NULL | `ADMIN` for the owner's row, `MEMBER` otherwise. Informational: owner-only actions check `spaces.owner_id`, not this column |
 | joined_at | TIMESTAMPTZ(6) | NOT NULL | Join timestamp |
 
 **Current definition:**
@@ -785,6 +787,48 @@ CREATE TABLE idempotency_keys (
 );
 ```
 
+### Table: ingestion_outbox
+
+Kafka ingestion events waiting to be sent, or recently sent (**V37**, `dead_at` added in **V38**). Each row is written in the same transaction as the issue, comment or attachment change it describes, so a committed change always has its event. `IngestionOutboxRelay` sends unsent rows to Kafka in `id` order every second and sets `sent_at` once Kafka acks.
+
+| Column | Type | Constraints | Description |
+| --- | --- | --- | --- |
+| id | BIGSERIAL | PK | Send order |
+| topic | TEXT | NOT NULL | Kafka topic, e.g. `jira.content.ingestion` |
+| message_key | TEXT | NOT NULL | Kafka message key, so events for one item stay in one partition |
+| payload | TEXT | NOT NULL | The message as JSON |
+| request_id | TEXT | NULL | The request that made the change, copied into the Kafka header for tracing |
+| created_at | TIMESTAMPTZ | NOT NULL, default now() | When the change was committed |
+| sent_at | TIMESTAMPTZ | NULL | When Kafka acked it; `NULL` = still to send |
+| attempts | INT | NOT NULL, default 0 | Failed send attempts so far |
+| last_error | TEXT | NULL | The last send error |
+| dead_at | TIMESTAMPTZ | NULL | Set when Kafka will never take the event (for example, over its size limit); the relay skips it and an alert reports it |
+
+**Current definition:**
+
+```sql
+CREATE TABLE ingestion_outbox (
+    id BIGSERIAL,
+    topic TEXT NOT NULL,
+    message_key TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    request_id TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    sent_at TIMESTAMP WITH TIME ZONE,
+    attempts INTEGER DEFAULT 0 NOT NULL,
+    last_error TEXT,
+    dead_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT ingestion_outbox_pkey PRIMARY KEY (id)
+);
+
+-- The relay only reads rows still to send, oldest first.
+CREATE INDEX idx_ingestion_outbox_unsent ON ingestion_outbox (id) WHERE sent_at IS NULL AND dead_at IS NULL;
+```
+
+Example: a user saves a comment. In one transaction jira-backend saves the `comments` row and an `ingestion_outbox` row with `topic = jira.content.ingestion` and `sent_at = NULL`. If Kafka is down, the row waits and is sent when Kafka is back. Nothing is lost, only delayed.
+
+No foreign keys: a row only carries a copy of the message. Sent rows are deleted after a week.
+
 ---
 ## Key Relationships
 
@@ -803,6 +847,31 @@ CREATE TABLE idempotency_keys (
 - `spaces` <-> `user_groups` via `space_groups`
 
 This supports both direct and group-based membership.
+
+**How access is derived** (jira-backend `SpaceAccess`; no table stores it). A user can access an active space (`deleted_at IS NULL`) when any of these holds:
+
+1. `spaces.owner_id` = the user
+2. a `space_members` row for (space, user)
+3. a `group_members` row for the user in a group that has a `space_groups` row for the space
+
+```sql
+-- Can user :uid access space :sid?
+SELECT EXISTS (
+  SELECT 1 FROM spaces s
+  WHERE s.id = :sid AND s.deleted_at IS NULL
+    AND (
+      s.owner_id = :uid
+      OR EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = s.id AND sm.user_id = :uid)
+      OR EXISTS (SELECT 1 FROM space_groups sg
+                 JOIN group_members gm ON gm.group_id = sg.group_id
+                 WHERE sg.space_id = s.id AND gm.user_id = :uid)
+    )
+);
+```
+
+Owner-only actions (rename or delete the space, change its members or groups) check `spaces.owner_id` only. Comment edit and delete check `comments.author_id`. The space list (`GET /api/spaces`) and the search bar use the same three paths.
+
+The `(space_id, user_id)` and `(group_id, user_id)` unique constraints serve the per-space checks. Lookups by user alone (`space_members.user_id`, `group_members.user_id`, `spaces.owner_id`) have no index yet, which is fine at the current data size.
 
 ### Relationship 3: Issue graph and labeling
 
@@ -831,7 +900,7 @@ This supports both direct and group-based membership.
 ## Notes on Implementation
 
 1. **Schema ownership**
-   - Managed by Flyway migrations `V1`..`V36`; JPA validates against it (`ddl-auto: validate`)
+   - Managed by Flyway migrations `V1`..`V38`; JPA validates against it (`ddl-auto: validate`)
 
 2. **Issue identifiers**
    - `issues.id` is the relational primary key
@@ -865,6 +934,11 @@ This supports both direct and group-based membership.
 9. **Sprint reporting**
    - Completed sprint metrics on `sprints` are derived from `sprint_issue_history`
    - Point totals may be `NULL` when history would be misleading
+
+10. **Ingestion events**
+   - Events for vectorization-service go through `ingestion_outbox`, written in the same transaction
+     as the change. A crash between commit and send can delay an event but not drop it, and Kafka may
+     get a row twice, which is safe because ingestion is idempotent
 
 ---
 

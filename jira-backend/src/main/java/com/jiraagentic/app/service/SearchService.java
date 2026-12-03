@@ -1,7 +1,6 @@
 package com.jiraagentic.app.service;
 
 import com.jiraagentic.app.dto.SearchResultDto;
-import com.jiraagentic.app.repository.SpaceMemberRepository;
 import com.jiraagentic.app.search.CommentSearchHit;
 import com.jiraagentic.app.search.IssueSearchHit;
 import com.jiraagentic.app.search.SearchQueries;
@@ -44,7 +43,7 @@ public class SearchService {
     private static final double TIER_SUBSTRING = 500;
     private static final double TIER_FUZZY = 0;
 
-    private final SpaceMemberRepository spaceMemberRepository;
+    private final SpaceAccess spaceAccess;
     private final SearchQueries searchQueries;
 
     public List<SearchResultDto> search(Long userId, String query, Integer limit) {
@@ -52,7 +51,7 @@ public class SearchService {
             return List.of();
         }
         int cappedLimit = clampLimit(limit);
-        List<Long> spaceIds = spaceMemberRepository.findActiveSpaceIdsByUserId(userId);
+        List<Long> spaceIds = spaceAccess.accessibleSpaceIds(userId);
         if (spaceIds.isEmpty()) {
             return List.of();
         }

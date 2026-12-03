@@ -7,6 +7,7 @@ import com.jiraagentic.app.dto.UpdateIssueRequest;
 import com.jiraagentic.app.service.CommentService;
 import com.jiraagentic.app.service.IssueService;
 import com.jiraagentic.app.service.SearchService;
+import com.jiraagentic.app.service.SpaceAccess;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,7 +17,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
@@ -118,6 +118,8 @@ class SearchServiceIT {
     @Autowired
     SearchService searchService;
     @Autowired
+    SpaceAccess spaceAccess;
+    @Autowired
     IssueService issueService;
     @Autowired
     CommentService commentService;
@@ -147,6 +149,9 @@ class SearchServiceIT {
         jdbc.update("DELETE FROM issues");
         jdbc.update("DELETE FROM labels");
         jdbc.update("DELETE FROM space_members");
+        jdbc.update("DELETE FROM space_groups");
+        jdbc.update("DELETE FROM group_members");
+        jdbc.update("DELETE FROM user_groups");
         jdbc.update("DELETE FROM spaces");
         jdbc.update("DELETE FROM users");
 
@@ -160,6 +165,7 @@ class SearchServiceIT {
         member(ATLAS, ALICE, "OWNER");
         member(ATLAS, BOB, "MEMBER");
         member(OTHER, ALICE, "OWNER");
+        jdbc.update("UPDATE spaces SET owner_id = ? WHERE id IN (?, ?)", ALICE, ATLAS, OTHER);
 
         // id, key, title, description(HTML), issue_type, status
         issue(100, ATLAS, "ATC-77", "Cache the public product catalog safely",
@@ -349,9 +355,8 @@ class SearchServiceIT {
         assertThat(search("kafka rebalance")).isEmpty();
 
         CreateCommentRequest req = new CreateCommentRequest();
-        req.setAuthorId(ALICE);
         req.setContent("<p>The consumer hit a <em>kafka rebalance</em> mid-batch.</p>");
-        commentService.create(100L, req);
+        commentService.create(100L, req, ALICE);
         awaitIndexed();
 
         SearchResultDto hit = search("kafka rebalance").stream()
@@ -509,31 +514,45 @@ class SearchServiceIT {
         assertThat(searchAs(stranger, "checkout")).isEmpty();
     }
 
-    // --- space membership on the issue-list endpoint ----------------------------------------------
-    // The quick-search dropdown has two halves: the FTS results above (scoped by
-    // findActiveSpaceIdsByUserId) and a local quick-jump list fed by GET /api/spaces/{id}/issues.
-    // That endpoint used to be guarded only by "is the space alive", never by membership.
+    // --- space access (SpaceAccess) ----------------------------------------------------------------
+    // Controllers call SpaceAccess before any space-scoped read or write. It used to be checked only
+    // on the issue list, and only for direct members, so most endpoints were open to any signed-in user.
 
     @Test
-    @Transactional  // findBySpace maps lazy `labels`; a direct service call from a test has no open session
-    void issueList_isReadableByAMemberOfTheSpace() {
-        assertThat(issueService.findBySpace(ATLAS, BOB)).isNotEmpty();
-    }
-
-    @Test
-    void issueList_isRefusedToANonMember() {
-        // Bob is a member of ATLAS only; OTHER must be off limits.
-        assertThatThrownBy(() -> issueService.findBySpace(OTHER, BOB))
+    void member_canAccessTheirSpace_butNotAnother() {
+        spaceAccess.requireMember(ATLAS, BOB);
+        assertThatThrownBy(() -> spaceAccess.requireMember(OTHER, BOB))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("403");
     }
 
     @Test
-    @Transactional  // see above — session needed to map the returned DTOs
-    void issueList_stillServesTrustedInternalCallersWithNoUserIdentity() {
-        // ai-service calls with the internal service token and carries no end-user id; a blanket
-        // membership check would have broken every AI feature that reads a space's issues.
-        assertThat(issueService.findBySpace(OTHER, null)).isNotEmpty();
+    void member_isNotOwner() {
+        spaceAccess.requireOwner(ATLAS, ALICE);
+        assertThatThrownBy(() -> spaceAccess.requireOwner(ATLAS, BOB))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("403");
+    }
+
+    @Test
+    void missingSpace_is404Not403() {
+        assertThatThrownBy(() -> spaceAccess.requireMember(999L, ALICE))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("404");
+    }
+
+    @Test
+    void groupMember_canAccessTheSpace_andSearchIt() {
+        // Bob gets into OTHER only through a group, the way the space list already showed it.
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update("INSERT INTO user_groups(id, name, owner_id, created_at, updated_at) VALUES (?,?,?,?,?)",
+                1L, "QA", ALICE, now, now);
+        jdbc.update("INSERT INTO group_members(group_id, user_id, role, joined_at) VALUES (?,?,?,?)",
+                1L, BOB, "MEMBER", now);
+        jdbc.update("INSERT INTO space_groups(space_id, group_id, added_at) VALUES (?,?,?)", OTHER, 1L, now);
+
+        spaceAccess.requireMember(OTHER, BOB);
+        assertThat(keys(searchAs(BOB, "checkout"))).contains("OTH-1");
     }
 
     // --- helpers ---------------------------------------------------------------------------------

@@ -10,7 +10,7 @@ flowchart TB
   FE[React SPA<br/>sprint-orchestra-studio] --> EDGE[public ALB + WAF<br/>local: Vite dev proxy]
   EDGE -->|/api/**| CORE[jira-backend<br/>issues · sprints · comments<br/>attachments · events]
   EDGE -->|/api/ai/** · SSE| AI[ai-service<br/>Ask AI · planning<br/>sprint recovery · MCP]
-  CORE -->|AFTER_COMMIT events| K[[Kafka]]
+  CORE -->|outbox relay| K[[Kafka]]
   K --> VS[vectorization-service<br/>extract · chunk · embed<br/>/search]
   AI -->|/search · /embed · exact queries| VS
   AI -.->|membership · Jira writes · JWKS| CORE
@@ -46,9 +46,42 @@ flowchart TB
   vectorization-service). `GET /healthz` on each service reports index drift.
 - **Observability is cross-cutting**, not a service: see [Observability](#observability).
 
+## Authorization
+
+Each service answers two questions on every request: who is calling, and may they touch this space.
+
+```mermaid
+flowchart LR
+  R[Request] --> A{Who?}
+  A -->|Bearer JWT| U[acting user id<br/>from JWT claims or X-User-Id]
+  A -->|X-Internal-Token + X-User-Id| U
+  A -->|X-Internal-Token only| I[internal caller:<br/>/internal/** only]
+  A -->|nothing valid| E401[401]
+  U --> S{SpaceAccess<br/>in jira-backend}
+  S -->|owner · direct member ·<br/>group member| OK[service runs]
+  S -->|not allowed| E403[403]
+  S -->|space missing| E404[404]
+```
+
+- **Who:** taken only from the verified JWT or from the internal token plus `X-User-Id`. A `userId`,
+  `ownerId` or `authorId` sent in a request is ignored.
+- **Space access** (jira-backend `SpaceAccess`, called at the top of each endpoint): the space's
+  owner, a direct member, or a member of a group linked to the space. Endpoints keyed by issue id
+  check the issue's space.
+- **Narrower rules:** renaming or deleting a space and changing its members or groups is owner-only.
+  Comments are edited and deleted only by their author. Linking to an issue in another space needs
+  access to that space too.
+- **ai-service** checks the same membership before any retrieval (`GET /api/spaces` as the user) and
+  injects the allowed `space_ids` in code, so the model cannot widen the scope. Its Jira writes go
+  through the endpoints above as the user, so they get the same checks.
+
+The full endpoint table is in [API_DESIGN_CORE.md](API_DESIGN_CORE.md#space-access-rules).
+
 ## Events and ingestion
 
-jira-backend publishes after the database transaction commits (`@TransactionalEventListener(AFTER_COMMIT)`):
+jira-backend writes each event to the `ingestion_outbox` table in the same transaction as the change
+(`@TransactionalEventListener(BEFORE_COMMIT)`). A relay sends the rows to Kafka in order every second
+and marks each one sent after Kafka acks it, so a crash can delay an event but not lose it:
 
 | Topic | Events | Payload |
 |-------|--------|---------|
@@ -69,10 +102,12 @@ sequenceDiagram
   participant IX as pgvector + OpenSearch
 
   U->>CP: upload attachment (JWT)
-  CP->>ST: store file, insert row
-  Note over CP,ST: transaction commits
-  CP->>K: attachment event (s3:// locator)
+  CP->>ST: store file, insert row + outbox row
+  Note over CP,ST: one transaction commits
   CP-->>U: 200
+  CP->>ST: relay reads unsent outbox rows
+  CP->>K: attachment event (s3:// locator)
+  CP->>ST: mark row sent
   K->>VS: consume
   VS->>ST: fetch file
   VS->>VS: extract · chunk · embed
@@ -113,7 +148,6 @@ See [observability/README.md](../observability/README.md).
 
 ## Known gaps
 
-- The `AFTER_COMMIT` publisher has a crash window between commit and publish; an outbox or CDC
-  publisher would close it. There is no dead-letter topic.
+- The consumer side has no dead-letter topic: a message vectorization-service keeps failing on (for
+  example, a file that runs it out of memory) is redelivered rather than parked.
 - OpenSearch writes are not atomic with PostgreSQL; drift is reported and repaired by reindex.
-- Some core resource mutations still need consistent membership checks.

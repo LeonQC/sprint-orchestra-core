@@ -401,9 +401,8 @@ Authorization, writes and counts are decided by code, never by the model.
 
 ## 11. Known gaps
 
-- Kafka publishing has no outbox or DLQ, so a crash between commit and publish can drop an event.
+- The Kafka consumer has no dead-letter topic: ingestion events go through a transactional outbox, but a message vectorization-service keeps failing on is redelivered rather than parked.
 - OpenSearch writes can drift from Postgres; drift is reported and fixed by reindex.
-- Some core APIs still need consistent membership checks.
 - After a fallback, structured features still price their ledger entry at the configured model.
 - The circuit breaker and the VLM retry lock are per process; several replicas need shared state or
   a Kafka-based retry.
