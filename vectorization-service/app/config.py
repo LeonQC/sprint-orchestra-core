@@ -133,6 +133,10 @@ class Settings(BaseSettings):
 
     # --- Attachment parsing (Docling) ---
     docling_do_ocr: bool = False  # OCR is slow; enable when attachments contain scans/screenshots
+    # With OCR on, skip it on PDF pages that already have a text layer and no big image. On 2 CPUs
+    # OCR was most of the parse time even on PDFs made on a computer. Scanned pages, and pages with
+    # a screenshot or figure (an image >= 5% of the page), are still OCRed.
+    docling_skip_ocr_for_text_pdfs: bool = False
     docling_do_table_structure: bool = False
     attachment_max_bytes: int = 25 * 1024 * 1024  # skip binaries larger than this
     # Drop EasyOCR detections below this confidence. On a degraded test image, real words scored

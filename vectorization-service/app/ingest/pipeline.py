@@ -170,6 +170,7 @@ class IngestPipeline:
         tracker = self._tracker.begin(source_type=source_type, source_id=source_id, **identity)
         if source_type == "issue":
             removed = await self._store.delete_issue(source_id)
+            await self._mark_issue_children_deleted(identity.get("space_id"), identity.get("issue_key"))
         else:
             removed = await self._store.delete_source(source_type, source_id)
         await tracker.deleted(removed)
@@ -188,9 +189,19 @@ class IngestPipeline:
             await tracker.failed(exc)
             raise
 
+    async def _mark_issue_children_deleted(self, space_id: int | None, issue_key: str | None) -> None:
+        """Only a status write: a failure here must not fail the delete itself."""
+        if space_id is None or not issue_key:
+            return
+        try:
+            await self._store.mark_issue_children_deleted(space_id, issue_key)
+        except Exception:
+            logger.warning("could not mark issue children deleted", extra={"issue_key": issue_key}, exc_info=True)
+
     async def _handle_issue(self, msg: IssueIngestionMessage, tracker) -> None:
         if msg.event_type == "issue_deleted":
             removed = await self._store.delete_issue(msg.issue_id)
+            await self._mark_issue_children_deleted(msg.space_id, msg.issue_key)
             await tracker.deleted(removed)
             logger.info("issue deleted", extra={"issue_key": msg.issue_key, "removed": removed})
             return

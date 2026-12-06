@@ -540,6 +540,19 @@ class VectorStore:
             await _mark_content_changed(self._pool, "issue", issue_id)
         return _rows_affected(result)
 
+    async def mark_issue_children_deleted(self, space_id: int, issue_key: str) -> int:
+        """delete_issue also removes the issue's comment and attachment chunks. Their status rows must
+        say deleted too, or list_indexed_ids keeps returning them and the reconciler sends a false
+        "deleted here but still indexed" alert. Issue keys are never reused in a space."""
+        result = await self._pool.execute(
+            "UPDATE ingestion_status SET state = 'deleted', stage = NULL, error_type = NULL, "
+            "error_message = NULL, updated_at = now() "
+            "WHERE space_id = $1 AND issue_key = $2 AND source_type IN ('comment', 'attachment') "
+            "AND state <> 'deleted'",
+            space_id, issue_key,
+        )
+        return _rows_affected(result)
+
     async def delete_sprint(self, sprint_id: int) -> int:
         """Delete only the sprint's derived goal chunks from both retrieval engines."""
         async with self._pool.acquire() as conn:

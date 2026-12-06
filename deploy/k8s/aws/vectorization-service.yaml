@@ -32,8 +32,10 @@ spec:
             # Docling, EasyOCR and the reranker model all load into memory. Parsing a 25-page PDF with
             # OCR + tables peaked at 3.4 GB on its own, so 4Gi got OOMKilled mid-parse (and Kafka then
             # redelivered the same file into the same crash). Fargate caps 1 vCPU at 8 GB including its
-            # 256 MB overhead, so 8Gi needs 2 vCPU.
-            requests: { cpu: "2", memory: 8Gi }
+            # 256 MB overhead, so 8Gi needs at least 2 vCPU. 4 vCPU because PDF parsing is CPU-bound
+            # (a 25-page PDF took 7.5 min on 2) and Docling uses 4 threads by default; 8 would sit
+            # half idle. About $0.08/hour more, only while the environment is up.
+            requests: { cpu: "4", memory: 8Gi }
             limits: { memory: 8Gi }
           env:
             - { name: VEC_ENVIRONMENT, value: production }
@@ -68,6 +70,9 @@ spec:
             - { name: VEC_EMBEDDING_TRUNCATE_DIM, value: "1024" }
             - { name: VEC_DOCLING_DO_OCR, value: "true" }
             - { name: VEC_DOCLING_DO_TABLE_STRUCTURE, value: "true" }
+            # OCR only pages with little text or a big image (scans, screenshots, figures). A 25-page
+            # PDF made on a computer parsed 6x faster; eval answers unchanged within run-to-run noise.
+            - { name: VEC_DOCLING_SKIP_OCR_FOR_TEXT_PDFS, value: "true" }
             - { name: VEC_DOCLING_OCR_ENGINE, value: easyocr }
             - { name: VEC_DOCLING_TABLE_MODE, value: fast }
             - { name: VEC_VLM_OCR_ENABLED, value: "true" }
