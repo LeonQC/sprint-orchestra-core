@@ -24,6 +24,7 @@ class RecordingStore:
     def __init__(self):
         self.writes: list[dict] = []
         self.chunks: dict = {}
+        self.children_marked: list[tuple] = []
 
     async def upsert_ingestion_status(self, **fields):
         self.writes.append(fields)
@@ -43,6 +44,10 @@ class RecordingStore:
 
     async def delete_issue(self, issue_id):
         return 3
+
+    async def mark_issue_children_deleted(self, space_id, issue_key):
+        self.children_marked.append((space_id, issue_key))
+        return 2
 
     def states(self) -> list[str]:
         return [w["state"] for w in self.writes]
@@ -186,6 +191,30 @@ async def test_delete_event_records_deleted_with_the_row_count():
     final = store.final()
     assert final["state"] == State.DELETED
     assert final["chunk_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_issue_delete_marks_its_comment_and_attachment_status_rows_deleted():
+    """delete_issue takes the children's chunks too. If their status rows stayed "indexed", the
+    reconciler would report them as "deleted here but still indexed" (a false alarm)."""
+    store = RecordingStore()
+    await _pipeline(store).handle_issue(
+        IssueIngestionMessage.model_validate(_issue(eventType="issue_deleted"))
+    )
+    assert store.children_marked == [(5, "ATC-1")]
+
+
+@pytest.mark.asyncio
+async def test_issue_delete_still_succeeds_when_marking_children_fails():
+    class BrokenChildrenStore(RecordingStore):
+        async def mark_issue_children_deleted(self, space_id, issue_key):
+            raise RuntimeError("database unreachable")
+
+    store = BrokenChildrenStore()
+    await _pipeline(store).handle_issue(
+        IssueIngestionMessage.model_validate(_issue(eventType="issue_deleted"))
+    )
+    assert store.final()["state"] == State.DELETED
 
 
 @pytest.mark.asyncio
@@ -411,3 +440,10 @@ async def test_remove_source_deletes_like_the_delete_events_and_records_deleted(
     assert (removed_issue, removed_comment) == (3, 1)  # RecordingStore: delete_issue -> 3, delete_source -> 1
     assert [w["state"] for w in store.writes] == [State.DELETED, State.DELETED]
     assert store.writes[0]["issue_key"] == "ATC-5"
+    assert store.children_marked == []  # no space_id in the identity: nothing to match on
+
+
+async def test_remove_source_for_an_issue_marks_its_children_deleted():
+    store = RecordingStore()
+    await _pipeline(store).remove_source("issue", 5, {"space_id": 6, "issue_key": "ATC-5"})
+    assert store.children_marked == [(6, "ATC-5")]
