@@ -19,6 +19,25 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+# Kubernetes probes and Prometheus hit these every 10-15 s; their access lines were most of the log.
+QUIET_ACCESS_PATHS = frozenset({"/healthz", "/healthz/live", "/metrics"})
+
+
+class QuietAccessLogFilter(logging.Filter):
+    """Drops uvicorn access lines for probe and metrics requests (errors on them still log)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn.access logs with args = (client, method, path, http_version, status_code).
+        args = record.args
+        if not isinstance(args, tuple) or len(args) < 5:
+            return True
+        path = str(args[2]).split("?", 1)[0]
+        status = args[4]
+        if path in QUIET_ACCESS_PATHS and isinstance(status, int) and status < 400:
+            return False
+        return True
+
+
 class JsonFormatter(logging.Formatter):
     _RESERVED = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__.keys()) | {
         "message", "asctime", "taskName",
@@ -56,3 +75,7 @@ def configure_logging(level: str = "INFO", json_output: bool = True) -> None:
     root.setLevel(level.upper())
     for noisy in ("httpx", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, QuietAccessLogFilter) for f in access_logger.filters):
+        access_logger.addFilter(QuietAccessLogFilter())
