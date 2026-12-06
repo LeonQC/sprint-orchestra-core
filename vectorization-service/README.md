@@ -96,7 +96,10 @@ All endpoints are internal; keep them on the private network.
   separately as attachments.
 - **Documents** (PDF, DOCX, PPTX, XLSX, MD) are parsed with **Docling** to Markdown, which keeps
   reading order and renders tables in place. OCR and table-structure models are off by default
-  (`VEC_DOCLING_DO_OCR`, `VEC_DOCLING_DO_TABLE_STRUCTURE`).
+  (`VEC_DOCLING_DO_OCR`, `VEC_DOCLING_DO_TABLE_STRUCTURE`). With OCR on,
+  `VEC_DOCLING_SKIP_OCR_FOR_TEXT_PDFS=true` OCRs only the PDF pages that need it: pages with little
+  text (scans) or an image covering 5% or more of the page (screenshots, figures). Other pages use
+  the PDF's own text, which is most of the parse time saved on CPU-only machines.
 - **CSV, `.txt` and `.log`** are decoded directly.
 - **Images** are read with **EasyOCR** on the full image, sorted into reading order.
 - **VLM fallback** (`VEC_VLM_OCR_ENABLED`): when OCR drops low-confidence detections or reads nothing,

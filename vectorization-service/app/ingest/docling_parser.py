@@ -343,6 +343,7 @@ def _picture_cluster_recovered_text(result, min_recovered_chars: int = 20) -> di
 def _convert_pdf_sections_sync(
     data: bytes, filename: str, do_ocr: bool, do_tables: bool, ocr_min_confidence: float = 1.0,
     ocr_engine: str = "default", table_mode: str = "fast", traverse_pictures: bool = False,
+    page_range: tuple[int, int] | None = None,
 ) -> list[ParsedAttachmentSection]:
     """Export Docling PDF output page by page when it has a page map.
 
@@ -358,7 +359,8 @@ def _convert_pdf_sections_sync(
 
     converter = _build_converter(do_ocr, do_tables, ocr_engine, table_mode)
     source = DocumentStream(name=filename, stream=BytesIO(data))
-    result = converter.convert(source)
+    # page_range is 1-based and inclusive; Docling keeps the original page numbers in the result.
+    result = converter.convert(source, page_range=page_range) if page_range else converter.convert(source)
     document = result.document
     confidence_ratios = _page_ocr_confidence_ratios(result, ocr_min_confidence)
     recovered_text = _picture_cluster_recovered_text(result)
@@ -847,23 +849,116 @@ async def _pdf_sections_with_vlm(
     return ([ParsedAttachmentSection(docling_text)] if docling_text else []) + rendered_pages
 
 
+# A page with less text than this is treated as a scan (same rule the VLM page picker uses).
+TEXT_LAYER_MIN_CHARS = 80
+# An image this big may hold text that only OCR can read (screenshots, figures). Icons and logos are
+# smaller: on OWASP Top 10 every image but the cover is under 3% of the page; the screenshot and
+# figure pages that held eval answers were 13-22%.
+OCR_IMAGE_MIN_PAGE_FRACTION = 0.05
+
+
+def _pages_needing_ocr(data: bytes) -> tuple[int, set[int]] | None:
+    """(page count, 1-based pages to OCR): pages with little text or with a big image.
+
+    None when the PDF can't be read here, so the caller OCRs every page as before.
+    """
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        return None
+    try:
+        with fitz.open(stream=data, filetype="pdf") as document:
+            if document.page_count == 0:
+                return None
+            needs_ocr = set()
+            for index, page in enumerate(document):
+                if len(page.get_text("text").strip()) < TEXT_LAYER_MIN_CHARS:
+                    needs_ocr.add(index + 1)
+                    continue
+                page_area = page.rect.width * page.rect.height
+                for image in page.get_images(full=True):
+                    for rect in page.get_image_rects(image[0]):
+                        if rect.width * rect.height >= OCR_IMAGE_MIN_PAGE_FRACTION * page_area:
+                            needs_ocr.add(index + 1)
+            return document.page_count, needs_ocr
+    except Exception:  # noqa: BLE001 - can't tell, so keep OCR on
+        return None
+
+
+def _page_runs(page_count: int, ocr_pages: set[int]) -> list[tuple[int, int, bool]]:
+    """Split pages 1..page_count into runs of neighbours with the same OCR need: (first, last, ocr)."""
+    runs = []
+    for page in range(1, page_count + 1):
+        ocr = page in ocr_pages
+        if runs and runs[-1][2] == ocr:
+            runs[-1] = (runs[-1][0], page, ocr)
+        else:
+            runs.append((page, page, ocr))
+    return runs
+
+
+def _convert_pdf_sections_by_page_sync(
+    data: bytes, filename: str, page_count: int, ocr_pages: set[int], do_tables: bool,
+    ocr_min_confidence: float, ocr_engine: str, table_mode: str, traverse_pictures: bool,
+) -> list[ParsedAttachmentSection]:
+    """Convert OCR pages and the other pages separately, one Docling call per run, in page order."""
+    sections = []
+    for first, last, ocr in _page_runs(page_count, ocr_pages):
+        sections.extend(
+            _convert_pdf_sections_sync(
+                data, filename, ocr, do_tables, ocr_min_confidence, ocr_engine, table_mode,
+                traverse_pictures, page_range=(first, last),
+            )
+        )
+    return sections
+
+
 async def _parse_pdf_sections(
     data: bytes, filename: str, settings: Settings, vlm_describer: VlmImageDescriber
 ) -> list[ParsedAttachmentSection]:
     """Run Docling first, retaining real VLM page provenance whenever it is available."""
+    do_ocr = settings.docling_do_ocr
+    ocr_plan = None
+    if do_ocr and settings.docling_skip_ocr_for_text_pdfs:
+        ocr_plan = await asyncio.to_thread(_pages_needing_ocr, data)
+        if ocr_plan is not None:
+            page_count, ocr_pages = ocr_plan
+            logger.info(
+                "PDF OCR plan",
+                extra={"attachment_filename": filename, "pages": page_count, "ocr_pages": len(ocr_pages)},
+            )
+            if not ocr_pages:
+                do_ocr = False
+            if len(ocr_pages) in (0, page_count):
+                ocr_plan = None  # one Docling call is enough
     docling_error: Exception | None = None
     try:
-        docling_sections = await asyncio.to_thread(
-            _convert_pdf_sections_sync,
-            data,
-            filename,
-            settings.docling_do_ocr,
-            settings.docling_do_table_structure,
-            settings.ocr_min_confidence,
-            settings.docling_ocr_engine,
-            settings.docling_table_mode,
-            settings.docling_traverse_pictures,
-        )
+        if ocr_plan is not None:
+            page_count, ocr_pages = ocr_plan
+            docling_sections = await asyncio.to_thread(
+                _convert_pdf_sections_by_page_sync,
+                data,
+                filename,
+                page_count,
+                ocr_pages,
+                settings.docling_do_table_structure,
+                settings.ocr_min_confidence,
+                settings.docling_ocr_engine,
+                settings.docling_table_mode,
+                settings.docling_traverse_pictures,
+            )
+        else:
+            docling_sections = await asyncio.to_thread(
+                _convert_pdf_sections_sync,
+                data,
+                filename,
+                do_ocr,
+                settings.docling_do_table_structure,
+                settings.ocr_min_confidence,
+                settings.docling_ocr_engine,
+                settings.docling_table_mode,
+                settings.docling_traverse_pictures,
+            )
     except ImportError:
         # VLM page rendering is independently useful for image-only PDFs even if Docling was not
         # installed in a lightweight deployment.
