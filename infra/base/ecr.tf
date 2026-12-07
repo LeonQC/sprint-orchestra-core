@@ -16,8 +16,10 @@ resource "aws_ecr_lifecycle_policy" "app" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the 5 newest images"
-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 5 }
+      # Each deploy stores 3 entries per image (an index, the image, a build attestation) and ECR
+      # counts each one, so 15 keeps the last 5 deploys whole.
+      description  = "Keep the 15 newest images (the last 5 deploys)"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 15 }
       action       = { type = "expire" }
     }]
   })
