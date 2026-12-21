@@ -63,10 +63,13 @@ public class LabelService {
      */
     @Transactional
     public Set<Label> resolveLabels(Long spaceId, List<String> rawNames) {
+        LinkedHashSet<Label> result = new LinkedHashSet<>();
+        // No labels: skip the space lock, which is held until commit and made every issue
+        // create in a space wait for the one before it.
+        if (rawNames == null || rawNames.isEmpty()) return result;
+
         Space space = spaceRepository.findActiveByIdForUpdate(spaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Space not found or deleted: " + spaceId));
-        LinkedHashSet<Label> result = new LinkedHashSet<>();
-        if (rawNames == null) return result;
 
         for (String rawName : rawNames) {
             if (rawName == null || rawName.isBlank()) continue;
