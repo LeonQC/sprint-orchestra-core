@@ -71,11 +71,10 @@ public class IssueService {
 
     @Transactional
     public IssueDto create(Long spaceId, CreateIssueRequest req, Long creatorUserId) {
+        int num = spaceRepository.incrementIssueCounter(spaceId)
+                .orElseThrow(() -> new RuntimeException("Space not found: " + spaceId));
         Space space = activeSpaceGuard.requireActive(spaceId);
-
-        int num = space.nextIssueNumber();
         String issueKey = space.getKey() + "-" + num;
-        spaceRepository.save(space);
 
         Issue issue = new Issue();
         issue.setIssueKey(issueKey);
