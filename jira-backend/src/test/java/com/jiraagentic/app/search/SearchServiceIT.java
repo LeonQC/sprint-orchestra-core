@@ -1,5 +1,8 @@
 package com.jiraagentic.app.search;
 
+import com.jiraagentic.app.config.SearchIndexAsyncConfig;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.opensearch.client.opensearch.OpenSearchClient;
 import com.jiraagentic.app.dto.CreateCommentRequest;
 import com.jiraagentic.app.dto.SearchResultDto;
@@ -131,6 +134,9 @@ class SearchServiceIT {
     OpenSearchClient opensearch;
     @Autowired
     SearchIndexNames indices;
+    @Autowired
+    @Qualifier(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
+    ThreadPoolTaskExecutor searchIndexExecutor;
 
     private static final long ALICE = 1L;      // member of both spaces
     private static final long BOB = 2L;        // member of ATLAS only
@@ -563,6 +569,20 @@ class SearchServiceIT {
      * a test that writes and immediately reads is not, so force the refresh rather than sleeping.
      */
     private void awaitIndexed() {
+        // Index updates run on a background thread; wait until it has nothing left to do.
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (searchIndexExecutor.getActiveCount() > 0
+                || searchIndexExecutor.getThreadPoolExecutor().getQueue().size() > 0) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new IllegalStateException("search index updates did not finish within 10 s");
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
         try {
             opensearch.indices().refresh(r -> r.index(indices.getIssues(), indices.getComments()));
         } catch (Exception e) {
