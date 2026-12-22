@@ -49,6 +49,16 @@ class LabelServiceTest {
     }
 
     @Test
+    void noLabels_doesNotLockTheSpace() {
+        LabelService service = service();
+
+        assertThat(service.resolveLabels(1L, null)).isEmpty();
+        assertThat(service.resolveLabels(1L, List.of())).isEmpty();
+
+        verify(spaceRepository, never()).findActiveByIdForUpdate(any());
+    }
+
+    @Test
     void reusesExistingLabelIgnoringCaseAndPreservesItsSpelling() {
         Space space = new Space();
         space.setId(1L);

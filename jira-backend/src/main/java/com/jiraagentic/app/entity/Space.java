@@ -31,7 +31,11 @@ public class Space implements Serializable {
     @JoinColumn(name = "owner_id")
     private User owner;
 
-    @Column(name = "issue_counter", nullable = false)
+    /**
+     * Only {@code SpaceRepository.incrementIssueCounter} changes this. Not updatable here, so saving a
+     * Space loaded earlier in the request can't write an old counter back and reuse issue numbers.
+     */
+    @Column(name = "issue_counter", nullable = false, updatable = false)
     private Integer issueCounter = 0;
 
     @Column(name = "created_at", nullable = false, updatable = false)
@@ -60,10 +64,5 @@ public class Space implements Serializable {
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();
-    }
-
-    public int nextIssueNumber() {
-        issueCounter++;
-        return issueCounter;
     }
 }

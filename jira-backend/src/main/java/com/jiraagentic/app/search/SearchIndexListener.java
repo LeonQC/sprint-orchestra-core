@@ -1,5 +1,6 @@
 package com.jiraagentic.app.search;
 
+import com.jiraagentic.app.config.SearchIndexAsyncConfig;
 import com.jiraagentic.app.entity.Comment;
 import com.jiraagentic.app.entity.Issue;
 import com.jiraagentic.app.event.AttachmentDeletedEvent;
@@ -13,6 +14,7 @@ import com.jiraagentic.app.repository.IssueAttachmentRepository;
 import com.jiraagentic.app.repository.IssueRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +31,10 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * <p>Each handler opens a new read-only transaction and reloads the issue: the original transaction has
  * committed (lazy labels/attachments would throw), and some changes (a new attachment) never touch the
  * issue row.
+ *
+ * <p>Every handler runs on the single {@code searchIndexExecutor} thread, not the request thread (see
+ * {@link SearchIndexAsyncConfig}): the request returns without waiting for OpenSearch, and the index
+ * catches up a moment later.
  */
 @Component
 @RequiredArgsConstructor
@@ -42,12 +48,14 @@ public class SearchIndexListener {
     private final SearchIndexWriter writer;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public void onIssueIndexRequested(IssueSearchIndexRequestedEvent event) {
         reindexIssue(event.issueId());
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     public void onIssueDeleted(IssueDeletedEvent event) {
         writer.deleteIssue(event.issueId());
     }
@@ -58,18 +66,21 @@ public class SearchIndexListener {
      * for it. Under Postgres a trigger covered this; here the listener has to.
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public void onAttachmentUploaded(AttachmentUploadedEvent event) {
         reindexIssue(event.issueId());
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public void onAttachmentDeleted(AttachmentDeletedEvent event) {
         reindexIssue(event.issueId());
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public void onCommentChanged(CommentContentChangedEvent event) {
         Comment comment = commentRepository.findById(event.commentId()).orElse(null);
@@ -82,6 +93,7 @@ public class SearchIndexListener {
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Async(SearchIndexAsyncConfig.SEARCH_INDEX_EXECUTOR)
     public void onCommentDeleted(CommentDeletedEvent event) {
         writer.deleteComment(event.commentId());
     }
